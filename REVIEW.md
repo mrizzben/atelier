@@ -162,3 +162,42 @@ result to 22 characters. That would NOT have worked — the "undefined" text is
 interleaved, so the slice still contains `u`, `n`, `d`, `e`, `f`, `i`, none of which
 are in the IFC alphabet. A local patch would have converted a loud failure into a
 subtler one.
+
+## Review round 4 — a writer that looked healthy and drew the model 18 times
+
+Found while chasing an unrelated "unused export" advisory: I ran the actual
+consumers instead of trusting static analysis, and the glTF round trip returned
+**30 672 triangles for a 1 704-triangle building**.
+
+```js
+// broken: three accessors for the whole document, shared by all 18 primitives
+primitives.push({ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, ... })
+```
+
+`doc.accessors.length === 3` with `doc.meshes.flatMap(m => m.primitives).length === 18`.
+Every primitive referenced the whole model, so a glTF viewer would have drawn 18
+overlapping copies with tag visibility doing nothing — and the read-back count was
+exactly `18 × (5112 / 3) = 30672`, which is how it was confirmed rather than guessed.
+
+Accessors and bufferViews are now per primitive (54 of each), and the round trip is
+exact. The generalisable lesson is the sharpest one in this file so far:
+
+**Size-based checks cannot see structural errors.** The file was 195 KB, it had 10
+correctly-named materials, 8 correctly-named tag meshes, sane accessor counts and a
+valid header. Every cheap signal said "fine". What caught it was asserting an
+*invariant between two numbers*: for each primitive, `max(index) < its own vertex
+count`. The two tests that now pin it are "no two primitives share an accessor" and
+"no primitive indexes past its own vertex count". Neither needs a viewer or a
+screenshot.
+
+Corollary, and the reason this kept happening in this project: rendering the model
+was never the check that found anything. Seven geometry defects, this one, and the
+`stableGuid` collision were all found by invariants — closure, exact volume, exact
+triangulation area, accessor ownership, id distinctness. Prefer a cheap invariant
+over a look, every time.
+
+One more note on the delegated lanes: the "unused export" advisory that started
+this was a **false positive** — `facetsByTag` and `srgbToLinear` are imported by
+`gltf.js` and `obj.js` and both work. Static analysis on a file another agent is
+mid-edit will produce exactly that kind of noise. Running the consumer is the
+authority, not the report.

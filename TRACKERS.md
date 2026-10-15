@@ -34,12 +34,13 @@ of the SketchUp 2021 evidence report:
 | 7 | Agent API surface (62 tools) | ✅ | `src/api/index.js`, frozen |
 | 8 | MCP server (stdio) | ✅ | handshake verified: initialize/tools/list/tools/call/resources/ping |
 | 9 | CLI (`bin/atelier.js`) | ✅ | mcp, serve, run, demo, build, tools |
-| 10 | glTF, OBJ, STL writers + registry | ✅ | round-trip triangle counts match |
+| 10 | glTF, OBJ, STL writers + registry | ✅ | round-trip counts match; glTF accessors now per primitive (was 18x overdraw) |
 | 11 | Lane A: IFC, DXF, SVG sheet, reader tests | 🔄 running | subagent `7aeeb54d` |
 | 12 | Lane B: HTTP server + WebGL2 viewer | 🔄 running | subagent `469781a5` |
 | 13 | Skills (6 packs), docs, README | ✅ | `10a93f7` |
-| 14 | Integrate lanes, verify, commit | ⬜ next | |
-| 15 | Final end-to-end verification | ⬜ | `node scripts/demo.js --out out` |
+| 14 | glTF structural regression suite (17 tests) | ✅ | `e10a1c4`, 60 tests green |
+| 15 | Integrate lanes, verify, commit | ⬜ next | waiting on both lane reports |
+| 16 | Final end-to-end verification | ⬜ | `node scripts/demo.js --out out` |
 
 ## Progression checks (must all pass before "done")
 
@@ -77,4 +78,7 @@ formats: writeIFC/writeDXF/writeGLTF/writeOBJ/writeSTL/writeSVG/readOBJ/readSTL/
 - `42b3c9d` MCP server, CLI, demo walkthrough, glTF/OBJ/STL.
 - `10a93f7` six skill packs, architecture/modelling/roadmap docs, README.
 - running: lane A (IFC/DXF/SVG), lane B (HTTP + viewer).
+- `e10a1c4` per-primitive glTF accessors + `test/gltf.test.js` (60 tests green).
+- `fd87eaa` review notes for the stableGuid collision; `6fec9e7` inspect context guard.
+- both lanes still running; steer count on the viewer lane is 2 (both delivered).
 - next: integrate lanes → `node scripts/demo.js --out out` → final commit.
