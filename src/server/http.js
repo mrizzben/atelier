@@ -12,12 +12,13 @@
 //   * No console output. stdout may be the MCP protocol channel (see mcp.js), and
 //     a stray log line there corrupts every client.
 //   * GET /api/events is the point of the whole project: an agent edits the
-//     document, the human's tab redraws. It polls a cheap revision key once a
-//     second and, crucially, only while at least one browser is listening — an
-//     idle server costs nothing.
+//     document, the human's tab redraws. A subscriber gets the current revision
+//     immediately, then one `model` event per change, with a comment heartbeat in
+//     between. The poller runs only while at least one browser is listening — an
+//     idle server costs nothing — and closing the server always takes it down.
 //
 // ponytail: the SSE revision key hashes the whole serialized document each tick.
-// Ceiling: a 10k-entity model costs one JSON stringify per second per server.
+// Ceiling: a 10k-entity model costs one JSON stringify per poll per server.
 // Upgrade path: keep the key as `entities.length + journal.seq`, which the model
 // already maintains, and drop the hash.
 
@@ -34,7 +35,9 @@ import { createServer as createMcpServer } from './mcp.js';
 const VIEWER_DIR = resolve(import.meta.dirname, '../../viewer');
 const SKILLS_DIR = resolve(import.meta.dirname, '../../skills');
 const MAX_BODY = 16 * 1024 * 1024;
-const POLL_MS = 1000;
+// How stale the browser view may be behind an agent edit. This is server CPU
+// (serialise + hash) traded for latency, and it is the only timer in the module.
+const DEFAULT_POLL_MS = 250;
 
 /** Static assets are an allow-list: the viewer needs three files and nothing else. */
 const STATIC = new Map([
@@ -127,6 +130,7 @@ const num = (v, dflt) => {
  * A revision key that changes whenever the document changes, computed from a
  * cheap scan rather than a deep compare.
  */
+/** Cheap revision key: entity count, serialized size, and a hash of the bytes. */
 function revision(model) {
   const text = model.serialize();
   let hash = 0x811c9dc5;
@@ -139,35 +143,42 @@ function revision(model) {
 
 /**
  * Create the atelier HTTP server. Binding is the caller's job (bin/atelier.js).
- * @param {{session: import('../api/index.js').Session, version?: string}} opts
+ * @param {{session: import('../api/index.js').Session, version?: string, pollMs?: number}} opts
  */
-export function createHttpServer({ session, version = '0.1.0' } = {}) {
+export function createHttpServer({ session, version = '0.1.0', pollMs = DEFAULT_POLL_MS } = {}) {
   if (!session) throw new Error('createHttpServer({ session }) needs a Session from src/api/index.js');
 
   const mcp = createMcpServer({ session, version });
+  /** Open SSE responses, keyed by the response object itself. */
   const streams = new Set();
   let poller = null;
   let lastKey = null;
 
   // ------------------------------------------------------------ SSE plumbing
-  const writeEvent = (stream, event, data) => {
+  const frame = (rev) => `event: model\ndata: ${JSON.stringify({ revision: rev.key, entities: rev.entities, bytes: rev.bytes, dirty: session.dirty })}\n\n`;
+
+  const tryWrite = (res, text) => {
+    if (res.writableEnded || res.destroyed) return false;
     try {
-      stream.write(`event: ${event}\ndata: ${data}\n\n`);
+      res.write(text);
       return true;
     } catch {
       return false;
     }
   };
 
-  const dropStream = (stream) => {
-    streams.delete(stream);
-    const res = stream.res ?? stream;
-    try { res.end(); } catch { /* already gone */ }
-    if (streams.size === 0 && poller) {
-      clearInterval(poller);
-      poller = null;
-      lastKey = null; // a fresh subscriber gets a fresh snapshot
-    }
+  function stopPolling() {
+    if (poller) clearInterval(poller);
+    poller = null;
+    // The next subscriber must get a fresh snapshot rather than inheriting the
+    // revision of a stream that is already gone.
+    lastKey = null;
+  }
+
+  const dropStream = (res) => {
+    streams.delete(res);
+    try { res.end(); } catch { /* peer already gone */ }
+    if (streams.size === 0) stopPolling();
   };
 
   function tick() {
@@ -180,12 +191,12 @@ export function createHttpServer({ session, version = '0.1.0' } = {}) {
     if (rev.key === lastKey) {
       // Heartbeat as a comment: keeps proxies and the browser from timing out
       // without waking the viewer's renderer.
-      for (const s of [...streams]) if (!s.write(': heartbeat\n\n')) dropStream(s);
+      for (const res of [...streams]) if (!tryWrite(res, ': ping\n\n')) dropStream(res);
       return;
     }
     lastKey = rev.key;
-    const data = JSON.stringify({ revision: rev.key, entities: rev.entities, bytes: rev.bytes, dirty: session.dirty });
-    for (const s of [...streams]) if (!writeEvent(s, 'model', data)) dropStream(s);
+    const text = frame(rev);
+    for (const res of [...streams]) if (!tryWrite(res, text)) dropStream(res);
   }
 
   function subscribe(req, res) {
@@ -197,20 +208,23 @@ export function createHttpServer({ session, version = '0.1.0' } = {}) {
       'x-accel-buffering': 'no',
     });
     res.write('retry: 2000\n\n');
-    const stream = { res };
-    streams.add(stream);
+    streams.add(res);
+    // Subscribe means "show me now", not "show me the next change": a viewer that
+    // connects to an idle document must still receive its current state, and a test
+    // must not have to race a timer to see the first frame.
     const rev = revision(session.model);
+    tryWrite(res, frame(rev));
     lastKey = rev.key;
-    writeEvent(stream, 'model', JSON.stringify({ revision: rev.key, entities: rev.entities, bytes: rev.bytes, dirty: session.dirty }));
     if (!poller) {
-      poller = setInterval(tick, POLL_MS);
-      // Never hold the process (or a test runner) open for a heart-beat.
+      poller = setInterval(tick, pollMs);
+      // Never hold the process (or a test runner) open just for a heart-beat.
       poller.unref?.();
     }
-    const done = () => dropStream(stream);
+    const done = () => { if (streams.has(res)) dropStream(res); };
     req.on('close', done);
     req.on('error', done);
     res.on('close', done);
+    res.on('error', done);
   }
 
   // ------------------------------------------------------------------ routes
@@ -326,6 +340,17 @@ export function createHttpServer({ session, version = '0.1.0' } = {}) {
       if (res.headersSent || res.writableEnded) { res.destroy?.(); return; } // an SSE stream lost its peer
       error(res, e.status ?? 500, e.code ?? 'server_error', e.message ?? String(e));
     });
+  });
+
+  // Closing the server must take the poller and every open stream with it. A
+  // leaked interval keeps a test runner (or a CLI process) alive forever, which
+  // is exactly the kind of bug this module cannot afford.
+  server.on('close', () => {
+    stopPolling();
+    for (const res of [...streams]) {
+      streams.delete(res);
+      try { res.end(); } catch { /* peer already gone */ }
+    }
   });
 
   return server;

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>atelier — viewer</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="3D model view"></canvas>
+
+<!-- Metrics are the small-GPU discipline made visible: frame cost, triangles and
+     draw calls are on screen at all times, and the budget warning is not a toast
+     that disappears. -->
+<section id="hud" class="panel">
+  <div class="metrics">
+    <span id="fps">—</span> fps
+    <span class="sep">·</span> <span id="tris">0</span> tris
+    <span class="sep">·</span> <span id="draws">0</span> draws
+    <span class="sep">·</span> <span id="res">0×0</span>
+  </div>
+  <div id="budget-ok" class="quiet">budget —</div>
+  <div id="budget-warning" class="warn" hidden></div>
+  <div class="quiet">no render loop: a frame is drawn only after a change</div>
+</section>
+
+<section id="controls" class="panel">
+  <div class="row">
+    <span class="label">view</span>
+    <button type="button" data-view="top" title="T">top</button>
+    <button type="button" data-view="iso" title="I">iso</button>
+    <button type="button" data-view="front" title="F">front</button>
+    <button type="button" data-view="right" title="R">right</button>
+  </div>
+  <div class="row">
+    <label class="label" for="edges">edges<kbd>E</kbd></label>
+    <input type="checkbox" id="edges">
+  </div>
+  <div class="row">
+    <label class="label" for="pixel-ratio">pixel&nbsp;ratio</label>
+    <input type="range" id="pixel-ratio" min="0.5" max="2.0" step="0.1" value="1">
+    <span id="pixel-ratio-value" class="value">1.0×</span>
+  </div>
+  <div class="row">
+    <span class="label">section</span>
+    <select id="section-axis">
+      <option value="off">off</option>
+      <option value="x">X</option>
+      <option value="y">Y</option>
+      <option value="z">Z</option>
+    </select>
+    <input type="range" id="section-offset" min="-10000" max="10000" step="50" value="0">
+    <label class="tight"><input type="checkbox" id="section-flip"> flip</label>
+    <span id="section-offset-value" class="value">0 mm</span>
+  </div>
+  <div class="row">
+    <button type="button" id="plan-toggle">plan (GPU-free)</button>
+    <a class="link" href="/api/plan.svg?scale=1:75&amp;paper=A3" target="_blank" rel="noreferrer">open svg ↗</a>
+  </div>
+  <div class="quiet">drag: orbit · shift/right or middle drag: pan · wheel: zoom</div>
+</section>
+
+<section id="tags-panel" class="panel">
+  <h2>tags</h2>
+  <div id="tags" class="tags"><div class="quiet">loading…</div></div>
+</section>
+
+<aside id="plan-panel" hidden>
+  <header>
+    <span>plan — /api/plan.svg (no GPU)</span>
+    <button type="button" id="plan-close">close</button>
+  </header>
+  <img id="plan-image" alt="Floor plan drawing emitted as SVG by the server">
+</aside>
+
+<!-- The GPU-free path is a first-class feature, not an error page: this is what a
+     user on a machine without WebGL2 gets instead of a blank canvas. -->
+<section id="no-gpu" hidden>
+  <h1>This browser has no WebGL2</h1>
+  <p>atelier renders the 3D view with one interleaved WebGL2 buffer. Without
+     WebGL2 there is still a complete, GPU-free path — the same drawings agents
+     use:</p>
+  <p><a id="no-gpu-plan" href="/api/plan.svg?scale=1:75&amp;paper=A3" target="_blank" rel="noreferrer">open the floor plan (SVG) ↗</a></p>
+  <p class="quiet">or from a shell: <code>atelier run view.svg --json '{"kind":"plan","path":"out/plan.svg"}'</code></p>
+  <p class="quiet" id="no-gpu-reason"></p>
+</section>
+
+<div id="status" class="panel quiet">connecting to /api/events…</div>
+
+<script type="module" src="/viewer.js"></script>
+</body>
+</html>

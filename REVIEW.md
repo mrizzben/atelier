@@ -120,3 +120,45 @@ are now explicitly labelled rather than quietly smoothed over:
    volume with hosted joinery excluded, which is the honest reading of "wall
    volume" — the earlier value included every door and window frame and was
    silently 0.7 m³ too high.
+
+## Review round 3 — a shared primitive broken by a signed bitwise op
+
+Found by the IFC lane, not by me, and it is the kind of bug that is invisible until
+something downstream validates the output.
+
+```js
+out += chars[(a ^ b) % chars.length];   // BROKEN
+```
+
+JavaScript's `^` coerces to **int32**, so `a ^ b` is negative about half the time,
+`% 64` stays negative, `chars[negative]` is `undefined`, and the literal string
+"undefined" is concatenated. Measured, not theorised: `stableGuid('wall:W-0001')`
+returned **142 characters** containing the text "undefined", and `0xFFFFFFFF ^ 0`
+evaluated to `-1`. Every IFC `GlobalId` was therefore invalid — IFC4 requires
+exactly 22 characters from the alphabet `0-9A-Za-z_$` — so a receiver would have
+rejected the whole export at the front door.
+
+```js
+out += chars[((a ^ b) >>> 0) % chars.length];   // fixed
+```
+
+Three things worth generalising from this:
+
+1. **`a ^ b` is a trap in a language with signed bitwise ops and unsigned intent.**
+   Any `^`, `<<` or `|` result feeding a modulo or an array index needs `>>> 0`.
+   I checked the rest of `src/core`, `src/api` and `src/formats/common.js` for the
+   same shape and found no other instance — the grep is in the commit message.
+2. **A hash-derived identifier must be property-tested, not spot-checked.** The
+   function "looked" fine in review because the bug needs a specific sign pattern.
+   The lane added a property test: 22 characters, valid alphabet, deterministic,
+   and no duplicates across 2 000 seeds. That test is the real fix; the one-character
+   change is incidental.
+3. **Effective entropy is now documented.** 22 base64-ish characters look like 132
+   bits and are actually two hashed 32-bit words, so ~64 bits. That is fine (1.8e19
+   states) but a future reader must not mistake this for a real 128-bit GUID.
+
+Also note the near-miss: the lane's proposed local workaround was to slice the
+result to 22 characters. That would NOT have worked — the "undefined" text is
+interleaved, so the slice still contains `u`, `n`, `d`, `e`, `f`, `i`, none of which
+are in the IFC alphabet. A local patch would have converted a loud failure into a
+subtler one.
