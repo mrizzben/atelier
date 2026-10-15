@@ -1,0 +1,65 @@
+# REVIEW.md — code review notes, known issues, decisions
+
+Living document. Newest entries at the top of each section.
+
+## Decisions (and what they cost)
+
+**D1 — No CSG kernel.** Architectural geometry is "profile swept along an axis,
+minus rectangular holes". Walls resolve openings by 1D interval subtraction
+(`intervalSubtract`), so reveals/jambs/sills fall out for free and every face
+stays exactly planar. *Cost:* no arbitrary solid-vs-solid boolean. *Trigger to
+upgrade:* when a user needs a diagonal void through a slab, or a non-rectangular
+wall opening. Then add a BSP or an exact polygon clipper — not before.
+`ponytail:` markers sit in `build.js`.
+
+**D2 — Z-up, millimetres, degrees everywhere.** Matches IFC and every CAD
+exchange format. No unit state inside entities; conversion only at the edges
+(`units.js`). *Cost:* every input string must be parsed, no bare "3" means 3 of
+what — `parseLength` throws instead of guessing.
+
+**D3 — Semantic entities, derived geometry.** The document stores intent (a wall
+with a thickness). Faces are built on demand. An agent editing `thickness` fixes
+faces, plans, schedules, IFC and takeoff in one write. *Cost:* every read pays
+the build cost; mitigated by caching at the API layer if profiling demands it.
+
+**D4 — Agents mutate through `patch()`.** Atomic, validated, journaled. A failed
+op restores the document byte-for-byte and reports `opIndex`. Multi-agent work
+therefore composes: each agent's patch is a transaction.
+
+**D5 — Flat shading, vertex colours, no textures.** Small-GPU budget is spent on
+bytes-moved, not on shader features. 24-byte interleaved stride, int8 normals,
+uint8 colours, one buffer.
+
+**D6 — Independent implementation, original assets.** Nothing is copied from
+SketchUp: no assets, strings, icons or menu text. Tag names use the public
+AIA/ISO-13567-style convention (`A-WALL`, `I-FURN`), which is an industry
+standard, not a product's property.
+
+## Open issues (fix list)
+
+| # | Severity | Where | Issue |
+|---|---|---|---|
+| 1 | high | `build.js` wall openings | `opening.edge` semantics are wrong: the `'start'` branch is a no-op duplicate of the centre branch, so `edge:'start'\|'end'` silently behaves as centre. Fix: reinterpret `along` per edge, or drop the field. |
+| 2 | high | `model.js` `_snapshot` | Snapshots **all** entities per patch (`structuredClone(this.doc.entities)`). O(n) per op ⇒ an agent doing 1000 small ops on a 10k-entity model is O(10M). Fix: delta snapshot — record only touched ids + doc-level sections, replay for redo. |
+| 3 | med | `build.js` `orientOutward` | Orients by weighted centroid; wrong for U/C-shaped multi-segment walls (inner faces of the concave part can flip). Fix: orient per segment frame, not per entity. |
+| 4 | med | `tessellate.js` | Indices are always Uint32. When a batch has <65536 verts, Uint16 halves index bytes. Add an `indexType` per batch. |
+| 5 | med | `tessellate.js` dedupe | Dedupe key quantises with `(x*1e3)\|0`, which truncates toward zero — asymmetric for negative values, so some equal vertices are not merged. Use `Math.round`. |
+| 6 | low | `build.js` `buildStair` | Steps are built as six faces each; interior faces between consecutive steps are invisible dead geometry (~5 wasted faces/step). Could emit only exposed faces. |
+| 7 | low | `schema.js` | `wall.openings: []` default invites double bookkeeping — the truth is `model.openingsOf(wall.id)` (derived from `opening.host`). Either remove the field or make the wall builder warn when it is non-empty. |
+| 8 | low | `geom.js` `earCut` | Hole bridging is nearest-visible-vertex, and ear clipping falls back to a fan on failure. Both are `ponytail:`-marked. Test coverage needed for star-shaped rings. |
+| 9 | low | `build.js` wall joints | Butt join with t/2 extension, not a mitre. Visible on angled walls in elevation. |
+| 10 | low | `build.js` columns | Fixed 16-gon circles; no adaptive curve quality by zoom. |
+
+## Review checklist for incoming lanes
+
+- No new dependencies. `package.json` `dependencies` must stay `{}`.
+- No `Date.now()`/randomness in geometry paths (determinism is a test).
+- Every writer must be byte-stable for the same input (snapshot tests).
+- Nothing may require a GPU to run: formats, schedules and audits are CPU-only.
+- Public API additions must be registered in `src/api/index.js` *and* declared
+  with an `inputSchema`, otherwise agents cannot discover them.
+
+## Verification notes
+
+Recorded measurements go here as they are taken (viewer FPS, budget numbers,
+export round-trip counts). Empty until the integration pass.
