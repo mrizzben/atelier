@@ -41,12 +41,12 @@ standard, not a product's property.
 |---|---|---|---|
 | 1 | ✅ fixed | `build.js` | `kind` on an opening collided with the entity `kind` and silently dropped geometry → renamed the sub-type to `type`; `Model.add` now throws on the collision. Also fixed: `toDom()` applied to an interval instead of a scalar (NaN), door-swing arc quadrant, and off-host openings now resolved by one shared `openingPlacement()`. |
 | 2 | high | `model.js` `_snapshot` | Snapshots **all** entities per patch (`structuredClone(this.doc.entities)`). O(n) per op ⇒ an agent doing 1000 small ops on a 10k-entity model is O(10M). Fix: delta snapshot — record only touched ids + doc-level sections, replay for redo. |
-| 3 | med | `build.js` `orientOutward` | Orients by weighted centroid; wrong for U/C-shaped multi-segment walls (inner faces of the concave part can flip). Fix: orient per segment frame, not per entity. |
+| 3 | ✅ fixed | `build.js` `orientOutward` | Centroid-based orientation flipped wall reveals and corrupted volumes. Builders now pass their own outward normal explicitly; `orientOutward` is used only for imported meshes. Pinned by the divergence-volume oracle. |
 | 4 | med | `tessellate.js` | Indices are always Uint32. When a batch has <65536 verts, Uint16 halves index bytes. Add an `indexType` per batch. |
 | 5 | med | `tessellate.js` dedupe | Dedupe key quantises with `(x*1e3)\|0`, which truncates toward zero — asymmetric for negative values, so some equal vertices are not merged. Use `Math.round`. |
 | 6 | low | `build.js` `buildStair` | Steps are built as six faces each; interior faces between consecutive steps are invisible dead geometry (~5 wasted faces/step). Could emit only exposed faces. |
 | 7 | low | `schema.js` | `wall.openings: []` default invites double bookkeeping — the truth is `model.openingsOf(wall.id)` (derived from `opening.host`). Either remove the field or make the wall builder warn when it is non-empty. |
-| 8 | low | `geom.js` `earCut` | Hole bridging is nearest-visible-vertex, and ear clipping falls back to a fan on failure. Both are `ponytail:`-marked. Test coverage needed for star-shaped rings. |
+| 8 | ✅ fixed | `geom.js` triangulation | Hole bridging was a heuristic that emitted overlapping triangles with 2+ holes (a two-hole slab doubled its area). Replaced with exact vertical-slab trapezoid decomposition: no bridging, no hole-orientation rule, exact for any simple ring. |
 | 9 | low | `build.js` wall joints | Butt join with t/2 extension, not a mitre. Visible on angled walls in elevation. |
 | 10 | low | `build.js` columns | Fixed 16-gon circles; no adaptive curve quality by zoom. |
 
