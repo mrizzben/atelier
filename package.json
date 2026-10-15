@@ -4,10 +4,14 @@
   "private": true,
   "type": "module",
   "description": "Agent-native architectural modeler for architects, interior designers and building designers. Small-GPU first.",
-  "bin": { "atelier": "./bin/atelier.js" },
-  "engines": { "node": ">=20" },
+  "bin": {
+    "atelier": "./bin/atelier.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
     "mcp": "node bin/atelier.js mcp",
     "serve": "node bin/atelier.js serve",
     "demo": "node scripts/demo.js"

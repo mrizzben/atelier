@@ -35,7 +35,7 @@ export const d2 = {
     return l < EPS ? [0, 0] : [a[0] / l, a[1] / l];
   },
   /** left-hand normal of a direction */
-  perp: (a) => [-a[1], a[0]],
+  perp: (a) => [a[1] === 0 ? 0 : -a[1], a[0]],
   lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
   rot: (a, deg) => {
     const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
@@ -126,12 +126,6 @@ export function segmentCrossesRing(a, b, ring) {
   return false;
 }
 
-/** Is the bridge a-b inside ring (midpoint test) and non-crossing? */
-function bridgeVisible(a, b, ring) {
-  const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  return pointInRing(mid, ring) && !segmentCrossesRing(a, b, ring);
-}
-
 /**
  * Ear clipping with hole support.
  *
@@ -152,51 +146,101 @@ export function earCut(outer, holes = []) {
   if (ring.length < 3) return [];
 
   const hs = holes
-    .map((h) => ensureCW(dedupeRing(h)))
-    .filter((h) => h.length >= 3)
-    .sort((a, b) => {
-      const ax = Math.max(...a.map((p) => p[0]));
-      const bx = Math.max(...b.map((p) => p[0]));
-      return ax - bx;
-    });
-
-  for (const hole of hs) {
-    ring = bridgeHole(ring, hole);
-  }
-  return earClip(ring);
+    .filter((h) => h && h.length >= 3)
+    .map((h) => dedupeRing(h));
+  if (hs.length === 0) return earClipWithCheck(ring);
+  return trapezoidTriangulate(ring, hs);
 }
 
-function bridgeHole(ring, hole) {
-  // hole vertex with max x, then the nearest ring vertex with a clear view
-  let hi = 0;
-  for (let i = 1; i < hole.length; i++) if (hole[i][0] > hole[hi][0]) hi = i;
-  const H = hole[hi];
-
-  let bestK = -1;
-  let bestD = Infinity;
-  for (let k = 0; k < ring.length; k++) {
-    const d = d2.dist(ring[k], H);
-    if (d < bestD && bridgeVisible(H, ring[k], ring)) {
-      bestD = d;
-      bestK = k;
-    }
+/** Sanity-sum a triangle list's area. */
+function triangleArea2(tris) {
+  let a = 0;
+  for (const t of tris) {
+    a += Math.abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) / 2;
   }
-  if (bestK < 0) {
-    // fall back to nearest ring vertex regardless of visibility
-    for (let k = 0; k < ring.length; k++) {
-      const d = d2.dist(ring[k], H);
-      if (d < bestD) { bestD = d; bestK = k; }
-    }
-  }
-  const rotated = [...hole.slice(hi), ...hole.slice(0, hi)];
-  return [
-    ...ring.slice(0, bestK + 1),
-    ...rotated,
-    rotated[0],
-    ...ring.slice(bestK),
-  ];
+  return a;
 }
 
+/**
+ * Ear clipping is exact and cheap for simple rings, but its fan fallback is
+ * wrong when it gets stuck. Verify the area and switch method if it slipped.
+ */
+function earClipWithCheck(ring) {
+  const expected = Math.abs(signedArea2(ring));
+  const tris = earClip(ring);
+  if (Math.abs(triangleArea2(tris) - expected) <= Math.max(1, expected * 1e-9)) return tris;
+  return trapezoidTriangulate(ring, []);
+}
+
+/**
+ * Exact triangulation of a ring with holes by vertical slab decomposition.
+ *
+ * Why not bridge the holes and ear-clip, the usual answer? Because bridging is a
+ * heuristic: with two or more holes the merged ring stops being simple, the ear
+ * clipper gets stuck, and its fallback emits overlapping triangles that silently
+ * double a slab's area. That is a data-corruption bug in a modelling tool, and
+ * it is not fixable by tuning the heuristic.
+ *
+ * This method needs no bridging, no hole orientation and no convexity:
+ *   - take every vertex x as a slab boundary, so no edge can start inside a slab
+ *   - inside one slab every edge runs the full width and cannot cross another
+ *   - so sampling the vertical mid-line gives the ring's inside intervals, and
+ *     each interval is an exact trapezoid bounded by the two edges it found
+ * Consequence: hole winding is irrelevant (even-odd rule) and the result is
+ * exact for any simple ring, however many holes it has.
+ *
+ * @param {number[][]} outer
+ * @param {number[][][]} holes
+ */
+export function trapezoidTriangulate(outer, holes = []) {
+  const rings = [outer, ...holes].filter((r) => r && r.length >= 3);
+  const edges = [];
+  for (const r of rings) {
+    for (let i = 0; i < r.length; i++) edges.push([r[i], r[(i + 1) % r.length]]);
+  }
+  const xs = [...new Set(edges.flat().map((p) => p[0]))].sort((a, b) => a - b);
+  const tris = [];
+  const yAt = (e, x) => {
+    const dx = e[1][0] - e[0][0];
+    return Math.abs(dx) < 1e-12 ? e[0][1] : e[0][1] + ((e[1][1] - e[0][1]) * (x - e[0][0])) / dx;
+  };
+
+  for (let s = 0; s < xs.length - 1; s++) {
+    const x0 = xs[s];
+    const x1 = xs[s + 1];
+    if (x1 - x0 < 1e-9) continue;
+    const xm = (x0 + x1) / 2;
+    const crossings = [];
+    for (const e of edges) {
+      const [ax, bx] = [e[0][0], e[1][0]];
+      if ((ax <= xm && bx > xm) || (bx <= xm && ax > xm)) {
+        crossings.push({ y: yAt(e, xm), e });
+      }
+    }
+    crossings.sort((p, q) => p.y - q.y);
+    for (let k = 0; k + 1 < crossings.length; k += 2) {
+      const be = crossings[k].e;
+      const te = crossings[k + 1].e;
+      if (be === te) continue;
+      const quad = [
+        [x0, yAt(be, x0)], [x1, yAt(be, x1)],
+        [x1, yAt(te, x1)], [x0, yAt(te, x0)],
+      ];
+      if (x1 - x0 < 1e-9) continue;
+      tris.push([quad[0], quad[1], quad[2]]);
+      tris.push([quad[0], quad[2], quad[3]]);
+    }
+  }
+  return tris.filter((t) =>
+    Math.abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) > 1e-9);
+}
+
+/**
+ * Ear clipping for simple rings: O(n^2), exact, and produces the fewest
+ * triangles for the rectilinear rings this modeler mostly deals with.
+ * @param {number[][]} ring CCW
+ * @returns {number[][]} triangles
+ */
 function earClip(ring) {
   const tris = [];
   const idx = ring.map((_, i) => i);
@@ -213,10 +257,18 @@ function earClip(ring) {
       const a = ring[ia], b = ring[ib], c = ring[ic];
       if (cross(a, b, c) <= EPS) continue; // reflex or degenerate
       let ok = true;
-      for (const j of idx) {
+      for (let k = 0; k < idx.length; k++) {
+        const j = idx[k];
         if (j === ia || j === ib || j === ic) continue;
         const p = ring[j];
-        if (pointInTriangle(p, a, b, c)) { ok = false; break; }
+        // Only a REFLEX vertex can block an ear. Bridging a hole duplicates two
+        // vertices (the slit); those are convex or collinear, and an inclusive
+        // test lets them veto every candidate ear, which is what made
+        // two-hole slabs fall back to a fan and double their area.
+        const prev = ring[idx[(k + idx.length - 1) % idx.length]];
+        const next = ring[idx[(k + 1) % idx.length]];
+        if (cross(prev, p, next) >= -EPS) continue; // convex or collinear: cannot block
+        if (pointInTriangleStrict(p, a, b, c)) { ok = false; break; }
       }
       if (!ok) continue;
       tris.push([a, b, c]);
@@ -239,12 +291,20 @@ function earClip(ring) {
   return tris;
 }
 
-function pointInTriangle(p, a, b, c) {
+/**
+ * Strictly-inside test.
+ *
+ * This MUST exclude points on the triangle's edges. When a hole is bridged into
+ * the outer ring, the bridge makes several vertices exactly collinear with the
+ * outer diagonal; an inclusive test then reports them as "inside" and blocks
+ * every candidate ear, so the clipper bails to its fan fallback and produces
+ * overlapping triangles. That silently double-counted slab areas before it was
+ * caught by the earCut area test.
+ */
+function pointInTriangleStrict(p, a, b, c) {
   const s = (u, v, w) => (v[0] - u[0]) * (w[1] - u[1]) - (w[0] - u[0]) * (v[1] - u[1]);
   const d1 = s(a, b, p), d2 = s(b, c, p), d3 = s(c, a, p);
-  const neg = d1 < -EPS || d2 < -EPS || d3 < -EPS;
-  const pos = d1 > EPS || d2 > EPS || d3 > EPS;
-  return !(neg && pos);
+  return (d1 > EPS && d2 > EPS && d3 > EPS) || (d1 < -EPS && d2 < -EPS && d3 < -EPS);
 }
 
 // ------------------------------------------------------- 1D interval logic

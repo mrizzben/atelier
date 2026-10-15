@@ -39,7 +39,7 @@ standard, not a product's property.
 
 | # | Severity | Where | Issue |
 |---|---|---|---|
-| 1 | high | `build.js` wall openings | `opening.edge` semantics are wrong: the `'start'` branch is a no-op duplicate of the centre branch, so `edge:'start'\|'end'` silently behaves as centre. Fix: reinterpret `along` per edge, or drop the field. |
+| 1 | ✅ fixed | `build.js` | `kind` on an opening collided with the entity `kind` and silently dropped geometry → renamed the sub-type to `type`; `Model.add` now throws on the collision. Also fixed: `toDom()` applied to an interval instead of a scalar (NaN), door-swing arc quadrant, and off-host openings now resolved by one shared `openingPlacement()`. |
 | 2 | high | `model.js` `_snapshot` | Snapshots **all** entities per patch (`structuredClone(this.doc.entities)`). O(n) per op ⇒ an agent doing 1000 small ops on a 10k-entity model is O(10M). Fix: delta snapshot — record only touched ids + doc-level sections, replay for redo. |
 | 3 | med | `build.js` `orientOutward` | Orients by weighted centroid; wrong for U/C-shaped multi-segment walls (inner faces of the concave part can flip). Fix: orient per segment frame, not per entity. |
 | 4 | med | `tessellate.js` | Indices are always Uint32. When a batch has <65536 verts, Uint16 halves index bytes. Add an `indexType` per batch. |
@@ -59,7 +59,17 @@ standard, not a product's property.
 - Public API additions must be registered in `src/api/index.js` *and* declared
   with an `inputSchema`, otherwise agents cannot discover them.
 
+| 11 | low | `draw.js` `drawingToSVG` | The sheet fit uses extents inflated by annotation (dimension lines sit ~900 mm outside the building), so the plan sits off-centre on the sheet. Fix: fit to geometry extents, then verify annotations still fit. |
+| 12 | info | tooling | The typo linter flags `A-FLOR` and wants `A-FLOOR`. `A-FLOR` is the correct AIA CAD-layer abbreviation — do not "fix" it. |
+
 ## Verification notes
 
-Recorded measurements go here as they are taken (viewer FPS, budget numbers,
-export round-trip counts). Empty until the integration pass.
+- **Demo flat, 2026-10:** 40 entities → 252 faces → 278 triangles, 472 verts,
+  **3 draw calls**, 15 KB vertex+index data. Budget (250k tris / 64 draws /
+  12 MB) has ~3 orders of magnitude of headroom, which is the point: the demo
+  is a flat, but the *architecture* is what is being validated.
+- Plan SVG at 1:75 on A3 renders 39 polys / 32 lines / 4 arcs / 16 dimensions,
+  verified by rasterising and reading it back (door swings, poche, glazing
+  lines, room names + areas, dimension chains all correct).
+- **Not yet measured:** viewer FPS on Intel HD 530, export round-trip counts,
+  IFC validity. Integration pass owns these.

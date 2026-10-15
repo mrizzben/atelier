@@ -10,9 +10,14 @@
 
 import { boxFaces } from './geom.js';
 
-const box = (cx, cy, cz, w, d, h, material, role = 'part') => ({ pts: boxFaces([cx, cy, cz], [w, d, h]), material, role });
+const box = (cx, cy, cz, w, d, h, material, role = 'part') => ({ faces: boxFaces([cx, cy, cz], [w, d, h]), material, role });
 
-/** @type {Record<string, (p:object, mat:object) => {pts:number[][], material:string, role:string}[]>} */
+/**
+ * @typedef {{faces: number[][][], material: string, role: string}} ComponentPart
+ * One part = one box = 6 quad faces, in the component's local frame.
+ */
+
+/** @type {Record<string, (p:object, mat:object) => ComponentPart[]>} */
 export const GENERATORS = {
   box(p, mat) {
     const w = p.w ?? 1000, d = p.d ?? 1000, h = p.h ?? 1000;

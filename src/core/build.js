@@ -24,9 +24,24 @@ const DEFAULT_MATERIAL = {
   stair: 'concrete', mesh: 'plaster', instance: 'paint-white', space: null,
 };
 
-/** Face roles are semantic, so agents can find e.g. every wall reveal. */
-function face(pts, ent, tag, material, role) {
-  return { pts, ent, tag, material, role, area: polyArea3(pts) };
+/**
+ * Face roles are semantic, so agents can find e.g. every wall reveal.
+ *
+ * `outward` is the direction the face must point. Builders always know it from
+ * their own frame, so they pass it and get an exact winding. Do NOT go back to
+ * guessing orientation from an entity centroid: that flips reveal faces (a sill
+ * reveal sits below the wall's centroid) and silently corrupts volumes, exports
+ * and backface culling. `volumeOf()` in standards.js is the regression oracle.
+ */
+function face(pts, ent, tag, material, role, outward) {
+  let p = pts;
+  if (outward) {
+    const n = newellNormal(p);
+    if (n[0] * outward[0] + n[1] * outward[1] + n[2] * outward[2] < 0) {
+      p = [...p].reverse();
+    }
+  }
+  return { pts: p, ent, tag, material, role, area: polyArea3(p), normal: newellNormal(p) };
 }
 
 // ------------------------------------------------------------------- walls
@@ -123,24 +138,34 @@ function buildWall(model, wall, opts) {
 
     const toDom = (iv) => [iv[0] - domStart, iv[1] - domStart];
     const fromDom = (iv) => [iv[0] + domStart, iv[1] + domStart];
+    // The wall's sole (z=0) and its top (z=H) are interrupted only where an
+    // opening actually reaches that level: a floor-to-head door removes the
+    // sole, a head-of-wall opening removes the top. Getting this wrong leaves
+    // the shell open, which is invisible in the viewport but breaks volumes,
+    // glTF and IFC. closureCheck() in test/build.test.js is the guard.
     const allCuts = seg.map((s) => toDom([s.a, s.b]));
-    const throughCuts = seg.filter((s) => s.through).map((s) => toDom([s.a, s.b]));
+    const soleCuts = seg.filter((s) => s.sill <= 0).map((s) => toDom([s.a, s.b]));
+    const topCuts = seg.filter((s) => s.head >= H - 1e-6).map((s) => toDom([s.a, s.b]));
     const pieces = intervalSubtract(domLen, allCuts).map(fromDom);
-    const topPieces = intervalSubtract(domLen, throughCuts).map(fromDom);
+    const solePieces = intervalSubtract(domLen, soleCuts).map(fromDom);
+    const topPieces = intervalSubtract(domLen, topCuts).map(fromDom);
 
     const sidePair = (a, b, z0, z1, role) => {
       if (b - a < 1e-6 || z1 - z0 < 1e-6) return;
-      faces.push(face([P(hi, a, z0), P(hi, b, z0), P(hi, b, z1), P(hi, a, z1)], wall.id, wall.tag, mat, role));
-      faces.push(face([P(lo, b, z0), P(lo, a, z0), P(lo, a, z1), P(lo, b, z1)], wall.id, wall.tag, mat, role));
+      faces.push(face([P(hi, a, z0), P(hi, b, z0), P(hi, b, z1), P(hi, a, z1)], wall.id, wall.tag, mat, role, [nv[0], nv[1], 0]));
+      faces.push(face([P(lo, b, z0), P(lo, a, z0), P(lo, a, z1), P(lo, b, z1)], wall.id, wall.tag, mat, role, [-nv[0], -nv[1], 0]));
     };
 
     // full-height panels between openings
     for (const [a, b] of pieces) sidePair(a, b, 0, H, 'wall-face');
 
-    // top and underside of the wall, split only where an opening passes through
+    // top of the wall, split where an opening reaches the top
     for (const [a, b] of topPieces) {
-      faces.push(face([P(lo, a, H), P(hi, a, H), P(hi, b, H), P(lo, b, H)], wall.id, wall.tag, mat, 'wall-top'));
-      faces.push(face([P(lo, b, 0), P(hi, b, 0), P(hi, a, 0), P(lo, a, 0)], wall.id, wall.tag, mat, 'wall-bottom'));
+      faces.push(face([P(lo, a, H), P(hi, a, H), P(hi, b, H), P(lo, b, H)], wall.id, wall.tag, mat, 'wall-top', [0, 0, 1]));
+    }
+    // sole of the wall, split where an opening reaches the floor
+    for (const [a, b] of solePieces) {
+      faces.push(face([P(lo, b, 0), P(hi, b, 0), P(hi, a, 0), P(lo, a, 0)], wall.id, wall.tag, mat, 'wall-bottom', [0, 0, -1]));
     }
 
     // panels above/below each opening, plus the reveal surfaces
@@ -148,15 +173,16 @@ function buildWall(model, wall, opts) {
       const { a, b, sill, head } = s;
       if (sill > 0) sidePair(a, b, 0, sill, 'wall-under-window');
       if (head < H) sidePair(a, b, head, H, 'wall-over-opening');
-      faces.push(face([P(lo, a, sill), P(hi, a, sill), P(hi, a, head), P(lo, a, head)], wall.id, wall.tag, mat, 'reveal-jamb'));
-      faces.push(face([P(lo, b, head), P(hi, b, head), P(hi, b, sill), P(lo, b, sill)], wall.id, wall.tag, mat, 'reveal-jamb'));
-      if (sill > 0) faces.push(face([P(lo, a, sill), P(lo, b, sill), P(hi, b, sill), P(hi, a, sill)], wall.id, wall.tag, mat, 'reveal-sill'));
-      if (head < H) faces.push(face([P(lo, b, head), P(lo, a, head), P(hi, a, head), P(hi, b, head)], wall.id, wall.tag, mat, 'reveal-head'));
+      // jambs face INTO the opening: material sits on the far side of each one
+      faces.push(face([P(lo, a, sill), P(hi, a, sill), P(hi, a, head), P(lo, a, head)], wall.id, wall.tag, mat, 'reveal-jamb', [u[0], u[1], 0]));
+      faces.push(face([P(lo, b, head), P(hi, b, head), P(hi, b, sill), P(lo, b, sill)], wall.id, wall.tag, mat, 'reveal-jamb', [-u[0], -u[1], 0]));
+      if (sill > 0) faces.push(face([P(lo, a, sill), P(lo, b, sill), P(hi, b, sill), P(hi, a, sill)], wall.id, wall.tag, mat, 'reveal-sill', [0, 0, 1]));
+      if (head < H) faces.push(face([P(lo, b, head), P(lo, a, head), P(hi, a, head), P(hi, b, head)], wall.id, wall.tag, mat, 'reveal-head', [0, 0, -1]));
     }
 
     // end caps at the two free ends of the whole wall
-    if (i === 0) faces.push(face([P(lo, 0, H), P(hi, 0, H), P(hi, 0, 0), P(lo, 0, 0)], wall.id, wall.tag, mat, 'wall-end'));
-    if (i === n - 2) faces.push(face([P(lo, segLen, H), P(hi, segLen, H), P(hi, segLen, 0), P(lo, segLen, 0)], wall.id, wall.tag, mat, 'wall-end'));
+    if (i === 0) faces.push(face([P(lo, 0, H), P(hi, 0, H), P(hi, 0, 0), P(lo, 0, 0)], wall.id, wall.tag, mat, 'wall-end', [-u[0], -u[1], 0]));
+    if (i === n - 2) faces.push(face([P(lo, segLen, H), P(hi, segLen, H), P(hi, segLen, 0), P(lo, segLen, 0)], wall.id, wall.tag, mat, 'wall-end', [u[0], u[1], 0]));
   }
 
   if (opts.withHostedComponents !== false) {
@@ -191,22 +217,34 @@ export function openingFrame(_model, wall, opening) {
   return { at: [cx, cy], dir: u, normal: nv, rot: (Math.atan2(u[1], u[0]) * 180) / Math.PI, z, wall };
 }
 
+/**
+ * Emit one component part list as faces, transforming each vertex with `tf`.
+ * Parts arrive as boxes ({faces: quad[]}); this is the single place that
+ * unwraps that shape, so a generator change cannot desynchronise the builders.
+ */
+function componentFaces(parts, tf, entId, tag, fallbackMaterial) {
+  const out = [];
+  for (const part of parts) {
+    const material = part.material || fallbackMaterial;
+    for (const quad of part.faces) {
+      out.push(face(quad.map(tf), entId, tag, material, `component-${part.role}`));
+    }
+  }
+  return out;
+}
+
 function placeOpeningComponent(model, wall, opening, comp) {
   const fr = openingFrame(model, wall, opening);
   const elev = model.levelById(wall.level)?.elevation ?? 0;
   const parts = buildComponent(comp, { w: opening.width, h: opening.height, ...(opening.params || {}) }, model.doc);
   const r = (fr.rot * Math.PI) / 180;
   const cos = Math.cos(r), sin = Math.sin(r);
-  const out = [];
-  for (const part of parts) {
-    const pts = part.pts.map(([x, y, z]) => [
-      fr.at[0] + x * cos - y * sin,
-      fr.at[1] + x * sin + y * cos,
-      elev + fr.z + z,
-    ]);
-    out.push(face(pts, opening.id, opening.tag, part.material, `component-${part.role}`));
-  }
-  return out;
+  const tf = ([x, y, z]) => [
+    fr.at[0] + x * cos - y * sin,
+    fr.at[1] + x * sin + y * cos,
+    elev + fr.z + z,
+  ];
+  return componentFaces(parts, tf, opening.id, opening.tag, DEFAULT_MATERIAL.instance);
 }
 
 // ------------------------------------------------------------------- slabs
@@ -331,16 +369,12 @@ function buildInstance(model, inst) {
   const r = ((inst.rot || 0) * Math.PI) / 180;
   const cos = Math.cos(r), sin = Math.sin(r);
   const parts = buildComponent(comp, inst.params || {}, model.doc);
-  const faces = [];
-  for (const part of parts) {
-    const pts = part.pts.map(([x, y, z]) => [
-      pos[0] + x * cos - y * sin,
-      pos[1] + x * sin + y * cos,
-      elev + (pos[2] || 0) + z,
-    ]);
-    faces.push(face(pts, inst.id, inst.tag, inst.material || part.material, `component-${part.role}`));
-  }
-  return faces;
+  const tf = ([x, y, z]) => [
+    pos[0] + x * cos - y * sin,
+    pos[1] + x * sin + y * cos,
+    elev + (pos[2] || 0) + z,
+  ];
+  return componentFaces(parts, tf, inst.id, inst.tag, inst.material || DEFAULT_MATERIAL.instance);
 }
 
 function buildMesh(_model, m) {
@@ -353,11 +387,10 @@ function buildMesh(_model, m) {
   return faces;
 }
 
-// ------------------------------------------------------------- the outward pass
+// ------------------------------------------------------------- orientation
 /**
- * Flip faces so their normal points away from the entity's own centroid.
- * Lets every builder emit windings in whatever order is convenient while
- * keeping exports (glTF, IFC) and backface culling correct.
+ * Meshes arrive with whatever winding their source had, so they are the only
+ * kind that needs orienting. Everything else states its normals explicitly.
  */
 function orientOutward(faces) {
   if (faces.length === 0) return faces;
@@ -404,7 +437,8 @@ export function buildEntity(model, entity, opts = {}) {
   if (entity.kind === 'space') return []; // a volume, not a solid
   const fn = BUILDERS[entity.kind];
   if (!fn) return [];
-  return orientOutward(fn(model, entity, opts));
+  const faces = fn(model, entity, opts);
+  return entity.kind === 'mesh' ? orientOutward(faces) : faces;
 }
 
 /**

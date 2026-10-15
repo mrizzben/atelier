@@ -217,6 +217,7 @@ export function validateDocument(doc) {
 
   if (!doc || typeof doc !== 'object') return finish(issues, [{ level: 'error', code: 'doc.missing', message: 'document is not an object' }]);
   if (doc.format !== FORMAT) warn('doc.format', `format is ${JSON.stringify(doc.format)}, expected ${FORMAT}`);
+  if (!Array.isArray(doc.entities)) err('doc.entities', 'document has no entities array');
 
   const levels = doc.levels || [];
   if (!levels.length) err('levels.none', 'document has no levels (storeys)');

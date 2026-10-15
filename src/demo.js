@@ -18,6 +18,8 @@ export function buildDemo({ name = 'Demo flat — Two bedroom' } = {}) {
   const m = Model.create({ name });
   m.doc.project.description = 'Two-bedroom flat, 10.8 x 8.2 m envelope. Built entirely from agent patches.';
   m.doc.project.author = 'atelier demo';
+  // fixed timestamp: the fixture must serialise byte-identically every run
+  m.doc.project.created = '2026-01-01T00:00:00.000Z';
 
   const wall = (path, thickness = INT, tag = thickness > INT ? 'A-WALL-EXTR' : 'A-WALL-INTR') => m.add('wall', { path, thickness, height: H, tag });
 

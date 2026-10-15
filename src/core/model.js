@@ -117,10 +117,12 @@ export class Model {
     }
     const backup = this._snapshot(ops);
     const created = [];
+    const opIds = [];
     try {
       for (let i = 0; i < ops.length; i++) {
         try {
           const id = this._applyOp(ops[i]);
+          opIds.push(id);
           if (id) created.push(id);
         } catch (e) {
           e.opIndex = i;
@@ -128,21 +130,31 @@ export class Model {
         }
       }
       if (validate) {
-        const report = this._validateTouched(ops);
+        const report = this._validateTouched(ops, created);
         if (!report.ok) {
-          throw new SchemaError(`patch rejected: ${report.errors[0].message}`, { field: report.errors[0].code });
+          const first = report.errors[0];
+          const e = new SchemaError(`patch rejected: ${first.message}`, { field: first.code });
+          e.id = first.id;
+          throw e;
         }
       }
     } catch (e) {
       this._restore(backup);
       this._reindex();
+      // Point at the op that caused it, even when validation found the problem
+      // after the fact — an agent needs to know which op to fix.
+      const derived = e.id !== undefined ? opIds.indexOf(e.id) : -1;
+      const opIndex = e.opIndex ?? (derived >= 0 ? derived : 0);
       return {
         ok: false,
         ids: [],
-        error: { code: e.code || e.name || 'patch.failed', message: e.message, opIndex: e.opIndex ?? 0, field: e.field },
+        error: { code: e.code || e.name || 'patch.failed', message: e.message, opIndex, field: e.field, entity: e.id },
       };
     }
-    this._history.push({ seq: this._history.length + this._future.length + 1, t: Date.now(), label, ops: structuredClone(ops), backup });
+    const summary = ops.map((o, i) => (['set', 'push', 'pull'].includes(o.op)
+      ? o.op + ' ' + o.path
+      : (o.op + ' ' + (opIds[i] ?? o.id ?? '')).trim()));
+    this._history.push({ seq: this._history.length + this._future.length + 1, t: Date.now(), label, ops: structuredClone(ops), summary, backup });
     if (this._history.length > HISTORY_LIMIT) this._history.shift();
     this._future.length = 0;
     this._reindex();
@@ -280,10 +292,15 @@ export class Model {
     this._counters = snap.counters;
   }
 
-  /** Validate only what a patch touched, plus global reference checks. */
-  _validateTouched(ops) {
-    const touched = ops.map((o) => o?.id).filter(Boolean);
-    if (touched.length === 0) return { ok: true, errors: [], warnings: [] };
+  /**
+   * Validate what a patch touched, plus global reference checks.
+   * `created` must be passed in: an 'add' op has no id until it runs, and
+   * without it a patch could insert an entity referencing a missing host wall
+   * and still report success.
+   */
+  _validateTouched(ops, created = []) {
+    const touched = [...ops.map((o) => o?.id).filter(Boolean), ...created];
+    if (touched.length === 0) return validateDocument(this.doc);
     const whole = validateDocument(this.doc);
     const relevant = whole.errors.filter((e) => !e.id || touched.includes(e.id));
     return { ok: relevant.length === 0, errors: relevant, warnings: whole.warnings.filter((w) => !w.id || touched.includes(w.id)) };
@@ -321,7 +338,7 @@ export class Model {
   history(limit = 20) {
     return this._history.slice(-limit).map((h) => ({
       seq: h.seq, label: h.label, t: new Date(h.t).toISOString(),
-      ops: h.ops.map((o) => (o.op === 'set' || o.op === 'push' ? `${o.op} ${o.path}` : `${o.op} ${o.id || o.kind || ''}`.trim())),
+      ops: h.summary ?? h.ops.map((o) => `${o.op} ${o.id ?? o.kind ?? ''}`.trim()),
     }));
   }
 
