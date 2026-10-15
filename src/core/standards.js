@@ -499,17 +499,31 @@ export function quantitySummary(model) {
   };
 }
 
-export function volumeOf(model, kind) {
+export function volumeOf(model, kind, opts = { withHostedComponents: false }) {
   let v = 0;
-  for (const e of model.ofKind(kind)) {
-    const faces = buildEntity(model, e);
-    // signed volume via the divergence theorem over the closed surface
-    for (const f of faces) {
-      for (let i = 1; i < f.pts.length - 1; i++) {
-        const [a, b, c] = [f.pts[0], f.pts[i], f.pts[i + 1]];
-        v += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
-      }
+  for (const e of model.ofKind(kind)) v += volumeMm3(model, e, opts);
+  return +cum(v).toFixed(3);
+}
+
+/**
+ * Exact volume of one entity in m^3.
+ *
+ * Valid whenever the emitted surface is closed and outward oriented, which the
+ * builders guarantee for a single extruded solid. A multi-segment wall whose
+ * joint extensions overlap is a union of two boxes, so its faces are not the
+ * union's boundary and the value is an estimate, not exact.
+ */
+export function volumeOfEntity(model, entity, opts = { withHostedComponents: false }) {
+  return +cum(volumeMm3(model, entity, opts)).toFixed(3);
+}
+
+function volumeMm3(model, entity, opts = { withHostedComponents: false }) {
+  let v = 0;
+  for (const f of buildEntity(model, entity, opts)) {
+    for (let i = 1; i < f.pts.length - 1; i++) {
+      const [a, b, c] = [f.pts[0], f.pts[i], f.pts[i + 1]];
+      v += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
     }
   }
-  return +cum(Math.abs(v)).toFixed(3);
+  return Math.abs(v);
 }

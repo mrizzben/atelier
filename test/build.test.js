@@ -12,7 +12,7 @@ import { tessellate, checkBudget, GPU_BUDGET, raycast, packetToBase64, STRIDE } 
 import { plan, elevation, section, drawingToSVG, PS } from '../src/core/draw.js';
 import {
   audit, doorSchedule, windowSchedule, roomSchedule, wallSchedule, materialTakeoff,
-  quantitySummary, volumeOf, spaceArea, spacesForOpening,
+  quantitySummary, volumeOf, volumeOfEntity, spaceArea, spacesForOpening,
 } from '../src/core/standards.js';
 import { buildDemo } from '../src/demo.js';
 import { wallLength } from '../src/core/schema.js';
@@ -76,6 +76,15 @@ test('build: two openings in one wall still subtract exactly', () => {
   assert.deepEqual(closureCheck(faces), [0, 0, 0]);
   const expect = (4000 * 200 * 2700 - 900 * 200 * 2100 - 400 * 200 * 600) * 1e-9;
   assert.ok(Math.abs(volumeFromFaces(faces) - expect) < 1e-9);
+});
+
+test('standards: entity volume is the solid itself, not the joinery inside it', () => {
+  const m = buildDemo();
+  const south = m.query({ kind: 'wall' })[0];
+  // 10.8 x 0.2 x 2.7 gross, less a 1200x1500 and an 1800x1500 window
+  const expected = (10800 * 200 * 2700 - 3000 * 1500 * 200) * 1e-9;
+  assert.ok(Math.abs(volumeOfEntity(m, south) - expected) < 1e-6, `got ${volumeOfEntity(m, south)}`);
+  assert.ok(volumeOfEntity(m, south, { withHostedComponents: true }) > volumeOfEntity(m, south));
 });
 
 test('build: slabs, columns and beams are exactly closed solids', () => {
@@ -342,7 +351,7 @@ test('demo: builds clean, deterministic and inside the small-GPU budget', () => 
   assert.equal(q.windows, 5);
   assert.ok(Math.abs(q.floor_area_m2 - 83.16) < 0.1);
   assert.ok(Math.abs(q.volumes_m3.slabs - 17.712) < 0.01);
-  assert.ok(Math.abs(q.volumes_m3.walls - 24.22) < 0.05, 'wall volume from the divergence oracle');
+  assert.ok(Math.abs(q.volumes_m3.walls - 23.604) < 0.05, 'wall volume from the divergence oracle');
 });
 
 test('demo: budget defaults are the documented small-GPU envelope', () => {
