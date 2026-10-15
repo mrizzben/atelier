@@ -73,3 +73,50 @@ standard, not a product's property.
   lines, room names + areas, dimension chains all correct).
 - **Not yet measured:** viewer FPS on Intel HD 530, export round-trip counts,
   IFC validity. Integration pass owns these.
+
+## Review round 2 — agent surface, docs and the delegation
+
+**Delegation note.** The first lane fan-out produced nothing: the workflow call was
+lost before dispatch, and the empty `src/formats`, `bin`, `viewer`, `skills`, `docs`
+directories were the only trace. Lesson: verify a delegation actually started
+(`subagent {action:"status"}` / check for an async run dir) before assuming the
+files will appear, and always land the critical path yourself first. The second
+fan-out (two lanes) is confirmed running.
+
+**What the agent surface added, and what it cost.** `src/api/index.js` is 62 tools
+in one registry with MCP-ready schemas. Three front doors (MCP, CLI, HTTP) over one
+implementation is what keeps them from drifting. Two things had to be enforced:
+
+- Tool failures return `{ok:false, error:{code,message,hint}}` rather than throwing,
+  because MCP needs a readable `content` payload rather than a protocol error.
+- `view.svg` inlines its output only under 400 KB and otherwise demands a `path`.
+  Returning a megabyte of SVG into an agent's context would be a context bomb, which
+  is a real failure mode in this design, not a cosmetic one.
+
+**Long SVG is a context hazard.** Worth stating generally: every read tool that can
+return a large artefact needs a size guard and a "pass a path instead" hint.
+`model.query` has `limit`, `view.svg` has the 400 KB guard. `model.inspect` on a
+mesh entity could still return a large `vertices` array — noted as an open issue.
+
+**Measured numbers** (demo flat, reference machine):
+
+| Metric | Value | Limit |
+|---|---|---|
+| triangles | 1 704 | 250 000 |
+| draw calls | 10 | 64 |
+| vertex + index bytes | 94 KB | 12 MB |
+| plan drawing | 39 polys / 32 lines / 4 swings / 16 dims | GPU-free |
+| tests | 43 | must stay green |
+
+**Verbal honesty.** Two places where the tooling could mislead a user, both of which
+are now explicitly labelled rather than quietly smoothed over:
+
+1. `audit.standards` returns `advisory: true` and a disclaimer string, and every
+   issue carries a clause citation plus `measured`/`required`. It is a design aid;
+   it must never be read as approval.
+2. `volumeOfEntity` is exact for a single extruded solid and approximate for a
+   multi-segment wall, because the joint extensions overlap and the surface is then
+   not the union's boundary. The JSDoc says so. The quantity summary reports wall
+   volume with hosted joinery excluded, which is the honest reading of "wall
+   volume" — the earlier value included every door and window frame and was
+   silently 0.7 m³ too high.
