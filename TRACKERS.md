@@ -29,9 +29,9 @@ architects, interior designers and building designers. Feature scope = groups
 | 2 | Core geometry (`geom.js`, `units.js`) | ✅ done | earCut w/ holes, interval subtraction, transforms |
 | 3 | Schema + document store + journal | ✅ done | `schema.js`, `model.js` — atomic `patch()`, undo/redo, diff |
 | 4 | Solid builders + tessellation | ✅ done | `build.js`, `tessellate.js`, `components.js` |
-| 5 | Derivations: plan/elevation/section | ⬜ next | `draw.js` → 2D IR → SVG + DXF |
-| 6 | Schedules, takeoff, standards audit | ⬜ | `schedule.js`, `standards.js` |
-| 7 | Agent API surface (tool registry) | ⬜ | `src/api/index.js` — the contract for lanes B |
+| 5 | Derivations: plan/elevation/section | ✅ done | `draw.js` → 2D IR → SVG (DXF in lane A). Verified visually. |
+| 6 | Schedules, takeoff, standards audit | ⬜ next | `schedule.js`, `standards.js` |
+| 7 | Agent API surface (tool registry) | ⬜ | `src/api/index.js` — the contract for lane B |
 | 8 | Lane A: formats + importers | ⬜ delegated | `src/formats/*` |
 | 9 | Lane B: MCP server, CLI, HTTP, viewer | ⬜ delegated | `src/server/*`, `bin/`, `viewer/*` |
 | 10 | Lane C: skills + docs | ⬜ delegated | `skills/*`, `docs/*` |
@@ -62,5 +62,13 @@ api.describe() -> {name, description, inputSchema}[]  # MCP-compatible
 
 ## Log
 
-- 2026-xx-xx bootstrap: repo scaffold, core geometry + document store + builders + tessellation committed.
-- next: derivations, then freeze `api`, then fan out 3 lanes.
+## Log
+
+- `ad4de26` scaffold.
+- `8063562` core: geometry, document store, builders, tessellator (D1–D5 decisions).
+- `HEAD` drawings + SVG + demo fixture. Demo flat: 40 entities, 278 tris, 3 draw calls,
+  15 KB GPU data, 0 validation errors/warnings.
+- next: schedules/standards → freeze `api` → fan out 3 lanes (formats / server+viewer / skills).
+- pitfalls hit so far (all now tested against the demo fixture): `kind` field collision,
+  interval-vs-scalar transform bug, off-wall openings, door swing quadrant.
+  §Interfaces are proving stable; no drift yet.

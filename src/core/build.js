@@ -46,8 +46,43 @@ function lateralRange(wall) {
   }
 }
 
+/**
+ * Resolve an opening onto its host wall's segment axis.
+ *
+ * Single source of truth for "is this opening actually in this wall". Both the
+ * 3D builder and the plan drawing call it, so an opening that hangs off the end
+ * of its wall cannot appear in one and silently vanish from the other.
+ *
+ * @returns {{i:number, a:number, b:number, s0:number, s1:number, sill:number,
+ *            head:number, segLen:number, through:boolean, clipped:boolean}|null}
+ *   null when the opening lies entirely outside its host.
+ */
+export function openingPlacement(wall, opening) {
+  const { cum } = wallFrames(wall);
+  let i = 0;
+  while (i < wall.path.length - 2 && opening.along > cum[i + 1]) i++;
+  const segLen = cum[i + 1] - cum[i];
+  const rel = opening.along - cum[i];
+  // `along` is measured from the start of the wall path; `edge` says which part
+  // of the opening `along` refers to.
+  let s0;
+  let s1;
+  if (opening.edge === 'end') { s0 = rel - opening.width; s1 = rel; }
+  else if (opening.edge === 'start') { s0 = rel; s1 = rel + opening.width; }
+  else { s0 = rel - opening.width / 2; s1 = rel + opening.width / 2; }
+  const a = Math.max(0, s0);
+  const b = Math.min(segLen, s1);
+  const sill = Math.max(0, opening.sill ?? 0);
+  const head = Math.min(wall.height, sill + opening.height);
+  if (b - a < 1 || head <= sill) return null;
+  return {
+    i, a, b, s0, s1, sill, head, segLen,
+    through: sill <= 0 && head >= wall.height - 1e-6,
+    clipped: a > s0 + 1e-6 || b < s1 - 1e-6,
+  };
+}
+
 function buildWall(model, wall, opts) {
-  const openings = model.openingsOf(wall.id);
   const { cum } = wallFrames(wall);
   const [lo, hi] = lateralRange(wall);
   const H = wall.height;
@@ -55,6 +90,13 @@ function buildWall(model, wall, opts) {
   const mat = wall.material || DEFAULT_MATERIAL.wall;
   const faces = [];
   const n = wall.path.length;
+
+  // Resolve every opening once; drop the ones that fall outside the host.
+  const placed = [];
+  for (const o of model.openingsOf(wall.id)) {
+    const pl = openingPlacement(wall, o);
+    if (pl) placed.push({ o, ...pl });
+  }
 
   for (let i = 0; i < n - 1; i++) {
     const A = wall.path[i];
@@ -74,26 +116,13 @@ function buildWall(model, wall, opts) {
     const extB = i < n - 2 ? wall.thickness / 2 : 0;
     const domStart = -extA;
     const domLen = segLen + extA + extB;
-    const toDom = (s) => s - domStart;
-    const fromDom = (s) => s + domStart;
+    const seg = placed
+      .filter((p) => p.i === i)
+      .map((p) => ({ o: p.o, a: p.a, b: p.b, sill: p.sill, head: p.head, through: p.through }))
+      .sort((x, y) => x.a - y.a);
 
-    const seg = [];
-    for (const o of openings) {
-      let s0 = o.along - cum[i];
-      let s1 = s0 + o.width;
-      if (o.edge === 'start') s1 = s0 + o.width;
-      else if (o.edge === 'end') { s1 = s0; s0 = s0 - o.width; }
-      else { s0 -= o.width / 2; s1 += o.width / 2; }
-      const a = Math.max(0, s0);
-      const b = Math.min(segLen, s1);
-      if (b - a < 1) continue;
-      const sill = Math.max(0, o.sill ?? 0);
-      const head = Math.min(H, sill + o.height);
-      if (head <= sill) continue;
-      seg.push({ o, a, b, sill, head, through: sill <= 0 && head >= H - 1e-6 });
-    }
-    seg.sort((x, y) => x.a - y.a);
-
+    const toDom = (iv) => [iv[0] - domStart, iv[1] - domStart];
+    const fromDom = (iv) => [iv[0] + domStart, iv[1] + domStart];
     const allCuts = seg.map((s) => toDom([s.a, s.b]));
     const throughCuts = seg.filter((s) => s.through).map((s) => toDom([s.a, s.b]));
     const pieces = intervalSubtract(domLen, allCuts).map(fromDom);
@@ -131,19 +160,22 @@ function buildWall(model, wall, opts) {
   }
 
   if (opts.withHostedComponents !== false) {
-    for (const o of openings) {
-      const comp = o.component ? model.doc.components[o.component] : null;
+    for (const p of placed) {
+      if (p.clipped) continue; // a door hanging off the wall end: no leaf
+      const comp = p.o.component ? model.doc.components[p.o.component] : null;
       if (!comp) continue;
       // place the component in the wall's frame at the opening centre
-      const placed = placeOpeningComponent(model, wall, o, comp);
-      for (const f of placed) faces.push(f);
+      for (const f of placeOpeningComponent(model, wall, p.o, comp)) faces.push(f);
     }
   }
   return faces;
 }
 
-/** Locate an opening on its host wall in world space. */
-export function openingFrame(model, wall, opening) {
+/**
+ * Locate an opening on its host wall in world space.
+ * `_model` is accepted positionally so every builder shares the same call shape.
+ */
+export function openingFrame(_model, wall, opening) {
   const { cum } = wallFrames(wall);
   const target = opening.along;
   let i = 0;

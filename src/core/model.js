@@ -158,6 +158,8 @@ export class Model {
         delete props.op; delete props.kind; delete props.id;
         const entity = normaliseEntity(kind, props);
         entity.id = op.id || this.nextId(kind);
+        // Entities default onto the first storey, the way a drawing tool works.
+        if (!entity.level) entity.level = this.doc.levels[0]?.id;
         if (this._byId.has(entity.id)) throw new SchemaError(`id ${entity.id} already exists`, { field: 'id' });
         this.doc.entities.push(entity);
         this._byId.set(entity.id, entity);
@@ -226,7 +228,15 @@ export class Model {
 
   // convenience wrappers -------------------------------------------------
   add(kind, props, opts) {
-    const r = this.patch([{ op: 'add', kind, ...props }], opts);
+    // Catch the kind/`kind` collision explicitly rather than losing geometry.
+    if (props && props.kind !== undefined && props.kind !== kind) {
+      throw new SchemaError(
+        `props.kind (${JSON.stringify(props.kind)}) conflicts with the entity kind (${JSON.stringify(kind)}); ` +
+        'use `type` for sub-types such as an opening\'s door/window/pass',
+        { kind, field: 'kind' },
+      );
+    }
+    const r = this.patch([{ ...props, op: 'add', kind }], opts);
     if (!r.ok) throw Object.assign(new SchemaError(r.error.message, r.error), { patchResult: r });
     return this.get(r.ids[0]);
   }

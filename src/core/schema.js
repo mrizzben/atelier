@@ -27,7 +27,10 @@ const SPEC = {
   },
   opening: {
     required: ['host', 'width'],
-    defaults: { height: 2100, sill: 0, along: 0, shape: 'rect', edge: 'center' },
+    // NOTE: the sub-type is `type`, not `kind` — `kind` is reserved for the
+    // entity kind itself, and letting them collide silently lost geometry
+    // before this was caught.
+    defaults: { height: 2100, sill: 0, along: 0, shape: 'rect', edge: 'center', type: 'door' },
   },
   slab: {
     required: ['outline'],
