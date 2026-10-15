@@ -42,7 +42,8 @@ of the SketchUp 2021 evidence report:
 | 15 | Lane A: IFC, DXF, SVG sheet, format tests | ✅ | 16 tests; independently re-verified: 508 IFC entities, 0 dangling refs, 101 distinct 22-char GlobalIds |
 | 16 | Lane B: HTTP + SSE + WebGL2 viewer | ✅ | 89-test suite green; timed out at its report but the work landed and is verified below |
 | 17 | Integration test + three integration fixes | ✅ | `test/api.test.js`, 102 tests green |
-| 18 | Final end-to-end verification | ⬜ next | `node scripts/demo.js --out out` → 13 artefacts, exit 0 |
+| 18 | Final end-to-end verification | ✅ | `node scripts/demo.js --out out` → 13 artefacts, exit 0 |
+| 19 | Viewer verified in a real browser | ✅ | CDP-attached Chrome; HUD matches the packet; two cosmetic fixes |
 
 ## Progression checks (must all pass before "done")
 
@@ -57,9 +58,13 @@ of the SketchUp 2021 evidence report:
 - [x] Round-trip: glTF/OBJ/STL → import → same triangle count
 - [x] Viewer consumes the packet and checks the stride against its own contract
 - [x] SSE pushes `event: model` so an agent edit updates a human's screen
-- [ ] Viewer visually rendered on real hardware — NOT verified; headless Chrome
-      hangs and software rasterisation proves nothing about the GPU budget.
-      Manual check: `node bin/atelier.js serve --demo` then open the printed URL.
+- [x] Viewer renders correctly in a real browser (CDP-attached Chrome): geometry
+      correct, HUD matching the packet (1108 tris / 7 draws / stride 24), tag
+      visibility live-wired, SSE advancing. HUD wrap defect found by screenshot
+      and fixed.
+- [ ] Real-GPU frame rate on Intel HD 530 / Radeon Pro 450 — still not measured;
+      the headless capture is SwiftShader. Manual check: `atelier serve --demo`
+      then open the printed URL on the target machine.
 
 ## Interfaces frozen (do not drift)
 

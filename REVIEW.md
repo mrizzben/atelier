@@ -250,3 +250,73 @@ Use `--test-force-exit` rather than `timeout` to prove a suite terminates.
 | demo flat | 1 704 triangles, 10 draw calls, 96 384 bytes |
 | IFC | 508 entities, 0 dangling references, 101 distinct 22-character GlobalIds, 8 `IfcWallStandardCase` for 8 walls, balanced parens |
 | DXF | `$HANDSEED` 368 above a max in-use handle of 367; handles 1..N gapless |
+
+## Review round 6 — the viewer, verified in a real browser
+
+This closes the one item I had listed as unverifiable. It was verifiable; I just
+needed a CDP-attached browser rather than a screenshot-free assertion.
+
+Attached REA to a dedicated headless Chrome (separate profile and port, so the
+user's own browser was untouched) and inspected the live page at
+`http://127.0.0.1:7373/`.
+
+**Rendered correctly.** The 3D view shows the flat: floor slab, white partitions,
+timber casework and furniture, bed with a mattress, wardrobe. No shearing, no
+garbled vertices, correct material colours.
+
+**The HUD agreed with the packet, independently:**
+
+| On screen | From `/api/packet` |
+|---|---|
+| `1108 tris` | 1108 |
+| `7 draws` | 7 batches |
+| `63/12 MB` | 51 552 + 13 296 = 64 848 B |
+| `stride 24` | stride 24 |
+| `no render loop: a frame is drawn only after a change` | the on-demand frame discipline, stated in the UI |
+
+**Numerically decoded the packet** using exactly the layout the viewer claims
+(stride 24: position float32x3 @0, normal int8x4 @12, colour uint8x4 @16,
+surface uint8x2 @20) and checked the invariants that would otherwise only show up
+as visual corruption:
+
+| Check | Result |
+|---|---|
+| buffer bytes == stride × count | yes |
+| positions finite and inside the envelope | x 0–10 820, y −10–8 285, z −200–2 700 |
+| int8 normals are unit length | min/mean/max = 1.000 |
+| indices inside the buffer | 0 out of range |
+| **indices inside their own batch** | **0 violations** — the batching is sound |
+| every vertex colour matches a material colour | 9 distinct, all matched |
+| `(tag, transparent)` keying | `P-FIXT` appears twice: opaque fixtures + transparent glass |
+
+**The live loop works.** The tag panel showed `A-WALL-EXTR` unchecked, matching the
+API state, and the exterior walls were correspondingly absent from the render.
+Between two captures the SSE status advanced from `updated 23:21:02` to
+`23:23:17`. An agent editing the model moves a human's screen.
+
+### Corrections to my own claims
+
+1. **"Screenshots never find anything" was too strong.** It is true of *geometry*
+   bugs — seven of them were found by invariants, not by looking. But the
+   screenshot immediately found a **presentation** bug: the HUD line wrapped and
+   stranded the units character of `stride 24 B` on a row of its own. I first
+   misread it as a stray "B" badge. Fixed by widening the HUD and making the
+   readout `nowrap`, then re-captured to confirm:
+   `budget: 1108/250000 tris · 7/64 draws · 63/12 MB · stride 24 B`.
+   Refined rule: invariants find wrong *data*, pictures find wrong *presentation*.
+2. **The colour check I wrote was wrong, not the code.** I compared vertex colours
+   to *tag* colours and got 2 148/2 148 mismatches — the packet bakes *material*
+   colour and the tag is only the batching key. Re-checked against the material
+   table: all matched. That is the fifth false positive from an ad-hoc check of
+   mine this session, against zero from a properly-parsed test.
+
+### The one number that is NOT evidence
+
+`33 fps` is **SwiftShader software rasterisation** in headless Chrome. It says
+nothing about the Intel HD 530 / Radeon Pro 450. The hardware-independent part is
+what matters and it is on screen: 1108 triangles, 7 draw calls, 63 KB, against
+250 000 / 64 / 12 MB. A real-GPU FPS number requires a person to open the page on
+the target machine.
+
+Cosmetic nit left alone: when the section plane is `off`, both the axis dropdown
+and the offset label read "off". Intentional in `viewer.js`, mildly redundant.

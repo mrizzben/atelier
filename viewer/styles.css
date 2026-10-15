@@ -49,7 +49,12 @@ html, body {
   max-width: 320px;
 }
 
-#hud { top: 12px; left: 12px; }
+/* The HUD carries a fixed-format diagnostic line ("budget: N/250000 tris ·
+   N/64 draws · N/12 MB · stride 24"). At the shared 320px cap that line wrapped
+   and stranded a single character on its own row — visible in a screenshot, and
+   invisible to every test. It is nowrap because it is a readout, not prose. */
+#hud { top: 12px; left: 12px; max-width: 460px; }
+#hud .quiet, #hud .metrics { white-space: nowrap; }
 #controls { top: 12px; right: 12px; width: 320px; }
 #tags-panel { bottom: 12px; left: 12px; width: 260px; max-height: 46vh; overflow: auto; }
 #status { bottom: 12px; left: 50%; transform: translateX(-50%); }
