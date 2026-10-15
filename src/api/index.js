@@ -89,7 +89,27 @@ async function writeOut(session, path, contents, summary = {}) {
   return ok({ path: relative(session.cwd, abs), bytes, ...summary });
 }
 
-const DETAIL_LEVELS = { ids: 0, rows: 1, full: 2 };
+/**
+ * Cap array fields before returning an entity to an agent.
+ *
+ * A mesh entity or a 5000-point slab outline would otherwise put hundreds of
+ * kilobytes into the model's context window — a real failure mode of an
+ * agent-native tool, not a theoretical one. Arrays over the cap come back as a
+ * short prefix plus a count so the agent knows what was elided and can fetch the
+ * whole document with model.save or read the file directly.
+ */
+const INSPECT_ARRAY_CAP = 64;
+function trimForInspect(e) {
+  const entity = { ...e };
+  const trimmed = [];
+  for (const [field, value] of Object.entries(e)) {
+    if (Array.isArray(value) && value.length > INSPECT_ARRAY_CAP) {
+      entity[field] = value.slice(0, 8);
+      trimmed.push({ field, count: value.length, hint: 'truncated: use model.save or read the document for the full array' });
+    }
+  }
+  return { entity, trimmed };
+}
 
 // ------------------------------------------------------------- the registry
 const TOOLS = [];
@@ -252,7 +272,7 @@ tool('model.inspect', 'Everything known about one entity: raw record, derived me
       }
       default: break;
     }
-    return ok({ entity: e, derived });
+    return ok({ entity: trimForInspect(e).entity, derived, trimmed: trimForInspect(e).trimmed });
   });
 
 function openingsOfWallTouch(m, wall, space) {

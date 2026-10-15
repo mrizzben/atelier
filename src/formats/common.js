@@ -66,7 +66,18 @@ export function srgbToLinear(c255) {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
-/** Deterministic GUID-shaped identifier derived from a string, for IFC/glTF ids. */
+/**
+ * Deterministic GUID-shaped identifier derived from a string, for IFC/glTF ids.
+ *
+ * The result is exactly 22 characters of the IFC base64 alphabet (`0-9A-Za-z_$`),
+ * which is what IfcRoot.GlobalId requires.
+ *
+ * ponytail: two 32-bit hashed words, so ~64 bits of state spread over 22
+ * characters — collisions are not plausible below millions of ids, but this is
+ * NOT a UUID and must not be treated as one across files or systems. Upgrade to
+ * a real 128-bit id (and drop GlobalId stability across exports) only if a
+ * receiver ever demands RFC 4122.
+ */
 export function stableGuid(seed, chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$') {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
@@ -81,7 +92,11 @@ export function stableGuid(seed, chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZab
   for (let i = 0; i < 22; i++) {
     a = (Math.imul(a, 1664525) + 1013904223) >>> 0;
     b = (Math.imul(b, 22695477) + 1) >>> 0;
-    out += chars[(a ^ b) % chars.length];
+    // `>>> 0` is load-bearing: `a ^ b` is a SIGNED int32, so roughly half of the
+    // iterations would index chars[] negatively, read undefined and concatenate
+    // the literal string "undefined" (ids came out 86-142 characters long and
+    // every IFC export was rejected). A 22-character property test pins this.
+    out += chars[((a ^ b) >>> 0) % chars.length];
   }
   return out;
 }
