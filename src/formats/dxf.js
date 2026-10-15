@@ -166,8 +166,7 @@ function extentsOf(entities) {
   return [min, max];
 }
 
-function emitHeader(w, extents, handleSeed) {
-  w.section('HEADER');
+function emitHeader(w, extents, handleSeed) {  w.section('HEADER');
   const varReals = (name, p) => {
     w.g(9, name);
     w.g(10, f6(p[0]));
@@ -208,15 +207,13 @@ function emitLayerTable(w, layers) {
   w.g(0, 'ENDTAB');
 }
 
-function emitStyleTable(w) {
-  w.g(0, 'TABLE'); w.g(2, 'STYLE'); w.g(70, 1);
+function emitStyleTable(w) {  w.g(0, 'TABLE'); w.g(2, 'STYLE'); w.g(70, 1);
   w.g(0, 'STYLE'); w.g(5, w.nextHandle()); w.g(2, 'STANDARD'); w.g(70, 0);
   w.g(40, f6(0)); w.g(41, f6(1)); w.g(50, f6(0)); w.g(71, 0); w.g(42, f6(2.5));
   w.g(0, 'ENDTAB');
 }
 
-function emitEntity(w, e) {
-  switch (e.type) {
+function emitEntity(w, e) {  switch (e.type) {
     case 'LINE':
       w.g(0, 'LINE'); w.g(5, w.nextHandle()); w.g(8, e.layer);
       w.g(10, f6(e.a[0])); w.g(20, f6(e.a[1])); w.g(30, f6(e.a[2]));
@@ -263,6 +260,20 @@ function emitEntity(w, e) {
 }
 
 /**
+ * Handles this file will consume: one per table record and one per entity record
+ * (a POLYLINE spends one on itself, one per VERTEX and one on SEQEND).
+ *
+ * This has to be computed *before* the header is written, because $HANDSEED
+ * advertises the next free handle and a seed below a handle already in use makes
+ * a reader allocate a duplicate id.
+ */
+function handleCount(layers, entities) {
+  let n = 3 + layers.size; // 2 LTYPE records, 1 STYLE record, 1 per layer
+  for (const e of entities) n += e.type === 'POLYLINE' ? e.points.length + 2 : 1;
+  return n;
+}
+
+/**
  * Write a DXF.
  * @param {import('../core/model.js').Model} model
  * @param {object} [opts] `mode:'plan'|'3d'`, `kind:'plan'|'elevation'|'section'`,
@@ -273,10 +284,7 @@ export function writeDXF(model, opts = {}) {
   const { layers, entities } = collect(model, opts);
   const extents = extentsOf(entities);
   const w = new DxfWriter();
-  // Table records come first and consume handles, so seed $HANDSEED high enough
-  // that the header is not lying about it.
-  const tableRecords = layers.size * 2 + 8;
-  emitHeader(w, extents, (tableRecords + entities.length * 3 + 16).toString(16).toUpperCase());
+  emitHeader(w, extents, (handleCount(layers, entities) + 1).toString(16).toUpperCase());
   w.section('TABLES');
   emitLtypeTable(w);
   emitLayerTable(w, layers);

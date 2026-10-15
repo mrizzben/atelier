@@ -72,11 +72,12 @@ export function srgbToLinear(c255) {
  * The result is exactly 22 characters of the IFC base64 alphabet (`0-9A-Za-z_$`),
  * which is what IfcRoot.GlobalId requires.
  *
- * ponytail: two 32-bit hashed words, so ~64 bits of state spread over 22
- * characters — collisions are not plausible below millions of ids, but this is
- * NOT a UUID and must not be treated as one across files or systems. Upgrade to
- * a real 128-bit id (and drop GlobalId stability across exports) only if a
- * receiver ever demands RFC 4122.
+ * ponytail: two 32-bit hashed words, so the id carries about 64 bits of real
+ * entropy — NOT the 132 bits that 22 characters of a 64-symbol alphabet suggest,
+ * and not a UUID. 64 bits is ~1.8e19 states, so collisions are not plausible
+ * below millions of ids per project; do not treat it as globally unique across
+ * projects either (seed it with a project prefix to get that). Upgrade to a real
+ * RFC 4122 id only if a receiver demands one.
  */
 export function stableGuid(seed, chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$') {
   let h1 = 0x811c9dc5;
@@ -92,11 +93,15 @@ export function stableGuid(seed, chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZab
   for (let i = 0; i < 22; i++) {
     a = (Math.imul(a, 1664525) + 1013904223) >>> 0;
     b = (Math.imul(b, 22695477) + 1) >>> 0;
-    // `>>> 0` is load-bearing: `a ^ b` is a SIGNED int32, so roughly half of the
-    // iterations would index chars[] negatively, read undefined and concatenate
-    // the literal string "undefined" (ids came out 86-142 characters long and
-    // every IFC export was rejected). A 22-character property test pins this.
-    out += chars[((a ^ b) >>> 0) % chars.length];
+    // Index with the TOP 6 bits of the xor, not the low 6 (`% chars.length`).
+    // The generator is an LCG modulo 2^32, whose arithmetic is 2-adic: state_i
+    // mod 2^k depends only on state_0 mod 2^k, and the low k bits have period
+    // 2^k. Indexing with the low bits therefore collapses all 22 characters onto
+    // (h1 mod 64, h2 mod 64) — 12 bits, ~2038 distinct ids ever, 'a' and 'A'
+    // identical, and a duplicate GlobalId (data corruption) in any real IFC. The
+    // high bits are the well-mixed ones. Do not "simplify" this back to
+    // `(a ^ b) % chars.length`; the collision test in test/formats.test.js pins it.
+    out += chars[(((a ^ b) >>> 0) >>> 26) % chars.length];
   }
   return out;
 }

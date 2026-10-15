@@ -114,6 +114,12 @@ class IfcWriter {
     this.lines = [];
     this.cache = new Map();
     this.seq = 0;
+    // GlobalIds are seeded from a project-scoped namespace, so two different
+    // buildings do not produce the same id for "wall:W-0001". Renaming the
+    // project (or adding a `project.uuid`) changes every GlobalId in the export
+    // — documented in docs/formats.md as the known limitation of this scheme.
+    const project = model.doc.project || {};
+    this.namespace = String(project.uuid ?? project.name ?? 'atelier');
     this.visibleOnly = opts.visibleOnly !== false;
     const tags = model.doc.tags || [];
     this.hidden = new Set(this.visibleOnly ? tags.filter((t) => t.visible === false).map((t) => t.id) : []);
@@ -141,7 +147,7 @@ class IfcWriter {
     return ref;
   }
 
-  guid(prefix, id) { return str(stableGuid(`${prefix}:${id}`)); }
+  guid(prefix, id) { return str(stableGuid(`${this.namespace}|${prefix}:${id}`)); }
 
   pt(p) { return this.add('IFCCARTESIANPOINT', [`(${p.map(num).join(',')})`]); }
   pt2(p) { return this.add('IFCCARTESIANPOINT', [`(${num(p[0])},${num(p[1])})`]); }

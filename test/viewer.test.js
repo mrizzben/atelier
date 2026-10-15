@@ -132,6 +132,19 @@ test('http: /api/skills/<name> reads a skill pack and refuses to escape the repo
   assert.equal(traversal.status, 400);
   const body = await traversal.text();
   assert.ok(!body.includes('root:'), 'a traversal attempt must never reach the filesystem');
+
+  // A real skill pack, discovered rather than hard-coded so a rename in the
+  // skills lane cannot break this endpoint's test.
+  const listed = await fetch(`${base}/api/tools/skill.list`, { method: 'POST', headers: JSON_HEADERS, body: '{}' });
+  const names = (await listed.json()).data.skills.map((s) => s.name);
+  if (names.length) {
+    const pack = await fetch(`${base}/api/skills/${encodeURIComponent(names[0])}`);
+    assert.equal(pack.status, 200);
+    assert.match(pack.headers.get('content-type'), /^application\/json/);
+    const read = await pack.json();
+    assert.equal(read.name, names[0]);
+    assert.ok(read.markdown.length > 100, 'the pack is real markdown, not a stub');
+  }
 });
 
 test('http: static viewer assets are served with the right types', async () => {
@@ -244,6 +257,15 @@ test('http: /api/events pushes the model when an agent edits it', async () => {
   }
 });
 
+/** Pull the vertex-layout contract the viewer declares in its own source. */
+function viewerContract(js) {
+  const stride = Number(/STRIDE_BYTES\s*=\s*(\d+)/.exec(js)?.[1]);
+  const block = /OFFSET_CONTRACT\s*=\s*\{([^}]*)\}/.exec(js)?.[1] ?? '';
+  const offsets = {};
+  for (const m of block.matchAll(/(\w+)\s*:\s*(\d+)/g)) offsets[m[1]] = Number(m[2]);
+  return { stride, offsets };
+}
+
 // ------------------------------------------------------------ viewer source
 test('viewer: the renderer files exist and keep the small-GPU promises', async () => {
   const html = await readFile(resolve(ROOT, 'viewer/index.html'), 'utf8');
@@ -274,6 +296,29 @@ test('viewer: the renderer files exist and keep the small-GPU promises', async (
   assert.match(js, /EventSource\('\/api\/events'\)/, 'the view subscribes to agent edits');
   assert.match(js, /devicePixelRatio/, 'the pixel ratio is applied through devicePixelRatio');
   assert.match(js, /budget\.over|budget\?\.over/);
+
+  // The shader's attribute declarations and the pointer calls must add up to the
+  // stride the server sends, or the geometry would shear instead of fail loudly.
+  const contract = viewerContract(js);
+  const packet = await (await fetch(`${base}/api/packet`)).json();
+  assert.equal(contract.stride, packet.stride, 'the declared stride is the served stride');
+  assert.deepEqual(contract.offsets, packet.offsets, 'the declared offsets are the served offsets');
+  assert.match(js, /in vec3 aPos/);
+  assert.match(js, /in vec4 aNormal/);
+  assert.match(js, /in vec4 aColor/);
+  assert.match(js, /in vec2 aSurface/);
+  assert.deepEqual(
+    [...js.matchAll(/vertexAttribPointer\((attribs\.\w+), (\d+), (gl\.\w+), (true|false), s, o\.(\w+)\)/g)].map((m) => [m[1], Number(m[2]), m[3], m[4], m[5]]),
+    [
+      ['attribs.pos', 3, 'gl.FLOAT', 'false', 'position'],
+      ['attribs.normal', 4, 'gl.BYTE', 'true', 'normal'],
+      ['attribs.color', 4, 'gl.UNSIGNED_BYTE', 'true', 'color'],
+      ['attribs.surface', 2, 'gl.UNSIGNED_BYTE', 'true', 'surface'],
+    ],
+    'every attribute is described by the packet, in the packet stride',
+  );
+  const declared = contract.offsets.position + 12 + 4 + 4 + 2;
+  assert.ok(declared <= contract.stride, `the layout fits the ${contract.stride}-byte stride`);
 
   // No idle loop: rAF is requested on change only, and there is no timer driving
   // frames behind our back.
