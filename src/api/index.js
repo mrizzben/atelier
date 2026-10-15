@@ -688,15 +688,31 @@ const SVG_OPTS = {
 tool('view.svg', 'Render a plan, elevation or section to SVG. Vector CAD linework — works with no GPU at all.', P(SVG_OPTS),
   async (a, session) => {
     const kind = a.kind ?? 'plan';
-    const opts = { paper: a.paper ?? 'A3', scale: a.scale ?? 1 / 50, project: a.project ?? session.model.doc.project.name, title: a.title };
-    const dr = kind === 'plan'
-      ? plan(session.model, { ...opts, level: a.level, cutHeight: a.cutHeight === undefined ? 1200 : len(a.cutHeight) })
-      : kind === 'elevation'
-        ? elevation(session.model, { ...opts, dir: a.dir ?? 'south', level: a.level })
-        : section(session.model, { ...opts, axis: a.axis ?? 'x', offset: len(a.offset, 0), level: a.level });
+    const opts = {
+      paper: a.paper ?? 'A3',
+      scale: a.scale ?? 1 / 50,
+      project: a.project ?? session.model.doc.project.name,
+      title: a.title,
+      // deterministic sheet date, same rule as every other writer
+      date: a.date ?? session.model.doc.project?.created?.slice(0, 10),
+    };
+    const builders = {
+      plan: () => plan(session.model, { ...opts, level: a.level, cutHeight: a.cutHeight === undefined ? 1200 : len(a.cutHeight) }),
+      elevation: () => elevation(session.model, { ...opts, dir: a.dir ?? 'south', level: a.level }),
+      section: () => section(session.model, { ...opts, axis: a.axis ?? 'x', offset: len(a.offset, 0), level: a.level }),
+    };
+    if (!builders[kind]) return fail('bad_kind', `unknown drawing kind ${JSON.stringify(kind)}`, 'use plan, elevation or section');
+    const dr = builders[kind]();
     const svg = drawingToSVG(dr, opts);
     if (a.path) return writeOut(session, a.path, svg, { kind, counts: { polys: dr.polys.length, lines: dr.lines.length } });
-    return ok({ kind, bytes: Buffer.byteLength(svg), svg: svg.length < 400000 ? svg : undefined, note: svg.length >= 400000 ? 'too large to inline: pass `path`' : undefined });
+    // never inline a large drawing into an agent's context: it is a context bomb,
+    // not a bandwidth problem
+    const tooBig = svg.length >= 400000;
+    return ok({
+      kind, bytes: Buffer.byteLength(svg),
+      svg: tooBig ? undefined : svg,
+      note: tooBig ? 'drawing is too large to inline: pass `path` to write it to disk' : undefined,
+    });
   });
 
 tool('view.budget', 'Small-GPU guardrail: triangle count, draw calls and VRAM for the current model, with suggestions.',
@@ -757,7 +773,15 @@ tool('report.quantity', 'One call for the numbers a quantity surveyor or an agen
 const EXPORT_OPTS = {
   path: STR('output path (created, with parent directories)'), level: STR('storey'), cutHeight: LEN('plan cut height'),
   scale: NUM('drawing scale'), paper: STR('sheet size'), project: STR('title-block project'), title: STR('drawing title'),
+  date: STR('issue date for the title block (YYYY-MM-DD); defaults to the document creation date'),
   binary: BOOL('STL binary (default true)'), visibleOnly: BOOL('skip hidden tags (default true)'),
+  // drawing selection — without these declared, an MCP client cannot ask for a 3D
+  // DXF or an elevation, and the writer's support for them is unreachable
+  mode: STR('DXF: plan (default) or 3d'),
+  kind: STR('DXF/SVG: plan | elevation | section'),
+  dir: STR('elevation direction: north | south | east | west'),
+  axis: STR('section axis: x | y'),
+  offset: LEN('section plane position'),
 };
 
 const EXPORTERS = {
@@ -778,7 +802,24 @@ for (const [name, [mod, fn, description]] of Object.entries(EXPORTERS)) {
       level: a.level, cutHeight: a.cutHeight === undefined ? undefined : len(a.cutHeight),
       scale: a.scale, paper: a.paper, project: a.project ?? session.model.doc.project.name, title: a.title,
       binary: a.binary, visibleOnly: a.visibleOnly,
+      mode: a.mode, kind: a.kind, dir: a.dir, axis: a.axis,
+      offset: a.offset === undefined ? undefined : len(a.offset),
+      // deterministic sheet date: the document's own, never the wall clock
+      date: a.date ?? session.model.doc.project?.created?.slice(0, 10),
     });
+    // Some writers return a document plus a sidecar (OBJ + MTL). Writing the
+    // returned object straight to disk is what made export.obj and export.all
+    // fail with "data must be a string or Buffer, received Object".
+    if (out && typeof out === 'object' && !(out instanceof Uint8Array) && typeof out.obj === 'string') {
+      const main = await writeOut(session, a.path, out.obj, { format: mod });
+      if (main.ok && out.mtl) {
+        const mtlPath = String(a.path).replace(/\.obj$/i, '') + '.mtl';
+        const side = await writeOut(session, mtlPath, out.mtl, { format: 'mtl' });
+        main.data.sidecar = side.ok ? side.data.path : undefined;
+        if (!side.ok) main.data.sidecarError = side.error.message;
+      }
+      return main;
+    }
     return writeOut(session, a.path, out, { format: mod });
   });
 }
@@ -794,7 +835,13 @@ tool('export.all', 'Write the complete documentation set for a storey: JSON, IFC
     const m = session.model;
     const written = [];
     const results = [];
-    const push = (r, what) => { if (r.ok) written.push(r.data.path); else results.push({ what, error: r.error }); };
+    // Sidecars count as written artefacts: an agent reading `written` must learn
+    // about model.mtl, or it will hand a consumer an OBJ with no materials.
+    const push = (r, what) => {
+      if (!r.ok) { results.push({ what, error: r.error }); return; }
+      written.push(r.data.path);
+      if (r.data.sidecar) written.push(r.data.sidecar);
+    };
 
     push(await TOOL_INDEX.get('export.json').handler({ path: `${dir}/model.json` }, session), 'json');
     for (const [t, file] of [['export.ifc', 'model.ifc'], ['export.dxf', 'plan.dxf'], ['export.gltf', 'model.gltf'], ['export.obj', 'model.obj'], ['export.stl', 'model.stl']]) {

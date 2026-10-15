@@ -37,7 +37,8 @@ placed components), on the reference machine:
 | vertex + index data | **94 KB** |
 | budget | 250 000 tris / 64 draws / 12 MB → ~3 orders of magnitude of headroom |
 | plan drawing | 39 polygons, 32 lines, 4 door swings, 16 dimensions, no GPU |
-| test suite | 43 tests, zero dependencies |
+| full document set | 13 artefacts in one call: JSON, IFC, DXF, glTF, OBJ+MTL, STL, 4 SVG sheets, schedules |
+| test suite | **102 tests**, zero dependencies, `--test-force-exit` |
 
 That headroom is the point: the demo is a flat, but the *architecture* is what is
 being validated.
@@ -94,7 +95,7 @@ atelier serve --demo --port 7373
 | `GET /api/packet` | the GPU packet (one buffer + batches) and the budget |
 | `GET /api/stats` | counts, extents, geometry stats |
 | `GET /api/plan.svg?scale=&paper=` | the plan as SVG, no GPU needed |
-| `GET /api/events` | Server-Sent Events: the view updates when an agent edits |
+| `GET /api/events` | Server-Sent Events (`event: model`): the view updates when an agent edits |
 | `POST /api/tools/<name>` | call any tool |
 | `POST /api/mcp` | one MCP frame over HTTP |
 
@@ -167,6 +168,23 @@ atelier.skill.read  { "name": "atelier-modelling" }
   present it as a compliance certificate.
 - **Import is one-way.** DXF arrives as linework, OBJ/STL/glTF as a triangle soup
   on the `A-MESH` tag. Nothing is converted back into walls or rooms.
+- **IFC writes the coordination subset, and no property or quantity sets.** Walls,
+  slabs, openings, doors, windows, spaces and materials all travel with correct
+  22-character `GlobalId`s. But there are no `IfcPropertySet`s or
+  `IfcElementQuantity`s, so **room numbers and room areas do not appear inside the
+  IFC file** — they are re-derivable from the geometry and are in
+  `schedules.json` beside it. A wrong quantity set in a coordinated model is worse
+  than none, so they are omitted rather than guessed. Surface styles and colours
+  are not exported either; materials travel as `IfcMaterial`.
+- **DXF is R12 and carries dimensions as linework, not as `DIMENSION` entities.**
+  R12 `DIMENSION` needs a `DIMSTYLE` table and a block definition, which would
+  double the writer for a renderer that already draws them; the machine-readable
+  dimension list stays available through `view.plan`'s `dims` array.
+- **Sheets are dated from the document, never from the wall clock.** A derived
+  drawing must be reproducible: the same document produces the same sheet bytes
+  today and next year. Pass `date` when you want an issue date.
+- **`readIFC` does not exist.** A half-parser that silently drops a storey is worse
+  than a clear error.
 - **One session, one document.** Concurrency is a single-writer atomic patch, not
   collaborative editing; the undo journal is in memory, not on disk.
 - **Multi-segment wall volumes are estimates**, because the joint extensions

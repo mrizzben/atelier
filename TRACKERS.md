@@ -39,8 +39,10 @@ of the SketchUp 2021 evidence report:
 | 12 | Lane B: HTTP server + WebGL2 viewer | 🔄 running | subagent `469781a5` |
 | 13 | Skills (6 packs), docs, README | ✅ | `10a93f7` |
 | 14 | glTF structural regression suite (17 tests) | ✅ | `e10a1c4`, 60 tests green |
-| 15 | Integrate lanes, verify, commit | ⬜ next | waiting on both lane reports |
-| 16 | Final end-to-end verification | ⬜ | `node scripts/demo.js --out out` |
+| 15 | Lane A: IFC, DXF, SVG sheet, format tests | ✅ | 16 tests; independently re-verified: 508 IFC entities, 0 dangling refs, 101 distinct 22-char GlobalIds |
+| 16 | Lane B: HTTP + SSE + WebGL2 viewer | ✅ | 89-test suite green; timed out at its report but the work landed and is verified below |
+| 17 | Integration test + three integration fixes | ✅ | `test/api.test.js`, 102 tests green |
+| 18 | Final end-to-end verification | ⬜ next | `node scripts/demo.js --out out` → 13 artefacts, exit 0 |
 
 ## Progression checks (must all pass before "done")
 
@@ -50,10 +52,14 @@ of the SketchUp 2021 evidence report:
 - [x] `node scripts/demo.js` exits 0 with a full report
 - [x] Budget: demo flat 1 704 tris / 10 draw calls / 94 KB (limits 250k / 64 / 12 MB)
 - [x] No GPU needed for: plan, elevation, section, schedule, takeoff, audit
-- [ ] IFC + DXF + SVG sheet exist and pass structural checks (lane A)
-- [ ] Viewer renders the demo flat; draw calls measured in a real browser (lane B)
-- [ ] `atelier build --demo --out out` writes the whole set with zero failures
-- [ ] Round-trip: glTF → import → same triangle count (done for glTF/OBJ/STL)
+- [x] IFC + DXF + SVG sheet exist and pass structural checks
+- [x] `export.all` writes all 13 artefacts with `failures: []`
+- [x] Round-trip: glTF/OBJ/STL → import → same triangle count
+- [x] Viewer consumes the packet and checks the stride against its own contract
+- [x] SSE pushes `event: model` so an agent edit updates a human's screen
+- [ ] Viewer visually rendered on real hardware — NOT verified; headless Chrome
+      hangs and software rasterisation proves nothing about the GPU budget.
+      Manual check: `node bin/atelier.js serve --demo` then open the printed URL.
 
 ## Interfaces frozen (do not drift)
 
@@ -81,4 +87,10 @@ formats: writeIFC/writeDXF/writeGLTF/writeOBJ/writeSTL/writeSVG/readOBJ/readSTL/
 - `e10a1c4` per-primitive glTF accessors + `test/gltf.test.js` (60 tests green).
 - `fd87eaa` review notes for the stableGuid collision; `6fec9e7` inspect context guard.
 - both lanes still running; steer count on the viewer lane is 2 (both delivered).
-- next: integrate lanes → `node scripts/demo.js --out out` → final commit.
+- both lanes finished. Lane A reported; lane B timed out at 30 min but its files are
+  on disk and its tests pass. Two of its hangs were mine to clear (a leaked HTTP
+  listener with `--test-timeout=0`, and a headless-Chrome run).
+- integration found and fixed three real defects, all now in `test/api.test.js`:
+  the OBJ sidecar crash, the wall-clock sheet date, and `EXPORT_OPTS` hiding the
+  DXF/SVG drawing options. 102 tests green, 13 artefacts written, exit 0.
+- `timeout` does not exist on macOS (exit 127); `--test-force-exit` is the hang guard.

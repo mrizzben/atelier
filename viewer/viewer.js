@@ -483,6 +483,9 @@ async function loadPacket() {
   const packet = await getJson('/api/packet');
   uploadPacket(packet);
   if (!state.framed && packet.count > 0) fitCamera();
+  // The section slider spans the model it will cut, so it is re-ranged on every
+  // model change, not just once at startup.
+  updateSectionRange();
 }
 
 function fitCamera() {
@@ -563,6 +566,8 @@ function connectEvents() {
     }
     const at = new Date().toLocaleTimeString();
     el.status.textContent = `live — model ${info?.entities ?? '?'} entities, updated ${at}`;
+    // Including the snapshot frame the server sends on connect: one redundant
+    // fetch at startup is cheaper than a race that could miss the first edit.
     void reload();
   });
   source.addEventListener('error', () => {
@@ -618,9 +623,7 @@ function updateSectionRange() {
   el.sectionOffset.min = String(Math.min(lo, hi - 50));
   el.sectionOffset.max = String(Math.max(hi, lo + 50));
   el.sectionOffset.step = '50';
-  if (state.section.offset === null) state.section.offset = state.bounds.center[i];
-  state.section.offset = Math.max(Number(el.sectionOffset.min), Math.min(Number(el.sectionOffset.max), state.section.offset));
-  el.sectionOffset.value = String(state.section.offset);
+  state.section.offset = Math.max(Number(el.sectionOffset.min), Math.min(Number(el.sectionOffset.max), state.section.offset));  el.sectionOffset.value = String(state.section.offset);
   el.sectionOffsetValue.textContent = `${Math.round(state.section.offset)} mm`;
 }
 

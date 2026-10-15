@@ -452,7 +452,7 @@ const FILL_LIGHT = { 'wall-poche': 0.55, 'room': 0.05, 'column': 0.7, 'furniture
 /**
  * Render a drawing IR to SVG paper space.
  * @param {object} drawing
- * @param {object} opts { paper:'A3', scale:1/50, title, subtitle, project, north:true, titleBlock:true, margin:20 }
+ * @param {object} opts { paper:'A3', scale:1/50, title, subtitle, project, date, north:true, titleBlock:true, margin:20 }
  */
 export function drawingToSVG(drawing, opts = {}) {
   const paper = PS[opts.paper || 'A3'] || PS.A3;
@@ -526,7 +526,7 @@ export function drawingToSVG(drawing, opts = {}) {
   }
 
   if (opts.north !== false) out.push(northArrow(pw - margin - 10, margin + 14, drawing.kind));
-  if (tb) out.push(titleBlock({ pw, ph, margin, tb, title: opts.title || drawingTitle(drawing), project: opts.project || '', scale: s, drawing, subtitle: opts.subtitle }));
+  if (tb) out.push(titleBlock({ pw, ph, margin, tb, title: opts.title || drawingTitle(drawing), project: opts.project || '', scale: s, drawing, subtitle: opts.subtitle, date: opts.date }));
   out.push('</svg>');
   return out.join('\n');
 }
@@ -544,7 +544,7 @@ function northArrow(x, y, kind) {
     `<text x="${x}" y="${y + 12}" font-size="3.4" text-anchor="middle" fill="#202020">N</text></g>`;
 }
 
-function titleBlock({ pw, ph, margin, tb, title, project, scale, drawing, subtitle }) {
+function titleBlock({ pw, ph, margin, tb, title, project, scale, drawing, subtitle, date }) {
   const x0 = margin, y0 = ph - margin - tb, w = pw - margin * 2, h = tb;
   const denom = scale > 0 ? Math.round(1 / scale) : 0;
   const rows = [
@@ -553,7 +553,12 @@ function titleBlock({ pw, ph, margin, tb, title, project, scale, drawing, subtit
     ['Scale', `1:${denom}`],
     ['Storey', drawing.level || drawing.dir || drawing.axis || '-'],
     ['Unit', 'mm'],
-    ['Date', new Date().toISOString().slice(0, 10)],
+    // NEVER default this to the wall clock. A derived drawing must be reproducible:
+    // stamping today's date makes the same model produce different bytes tomorrow,
+    // which breaks revision diffing and every determinism test. Callers pass an
+    // issue date; the API passes the document's own creation date, so a given
+    // document always draws the same sheet.
+    ['Date', date || '-'],
   ];
   const cells = rows.map((r, i) => {
     const cw = w / rows.length;

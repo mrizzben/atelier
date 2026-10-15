@@ -11,11 +11,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test --test-timeout=30000 test/*.test.js",
+    "test": "node --test --test-timeout=30000 --test-force-exit test/*.test.js",
     "mcp": "node bin/atelier.js mcp",
     "serve": "node bin/atelier.js serve",
     "demo": "node scripts/demo.js",
-    "test:core": "node --test --test-timeout=30000 test/core.test.js test/build.test.js",
+    "test:core": "node --test --test-timeout=30000 --test-force-exit test/core.test.js test/build.test.js",
     "check": "node scripts/demo.js --out out"
   },
   "dependencies": {},

@@ -201,3 +201,52 @@ this was a **false positive** — `facetsByTag` and `srgbToLinear` are imported 
 `gltf.js` and `obj.js` and both work. Static analysis on a file another agent is
 mid-edit will produce exactly that kind of noise. Running the consumer is the
 authority, not the report.
+
+## Review round 5 — integration, and the unreliability of my own checks
+
+Three real defects were found only when the lanes' work met the API. All three are
+now pinned by `test/api.test.js`, which is the integration test the project was
+missing.
+
+| Defect | Symptom | Fix |
+|---|---|---|
+| `writeOBJ` returns `{obj, mtl}`, the API wrote that object to disk | `export.obj` and `export.all` failed with "data must be a string or Buffer, received Object" | the export loop writes the sidecar and reports it; `export.all`'s `written` list now includes it, or an agent hands a consumer an OBJ with no materials |
+| `drawingToSVG` stamped `new Date()` into the title block | the same document produced different bytes tomorrow, breaking revision diffing | the sheet date comes from the document (or an explicit `date`); no default |
+| `EXPORT_OPTS` did not declare `mode`/`kind`/`dir`/`axis`/`offset` | the DXF writer supported 3D mode and elevation/section export that no MCP client could reach | the fields are declared and forwarded |
+
+### The uncomfortable lesson
+
+**My ad-hoc verification produced three false positives in this session**, and each
+time the lane's properly-parsed structural test was right and my one-liner was
+wrong:
+
+1. "IFC terminator ok: false" — my regex appended a literal `$` and tested
+   `trim() + '$'`. The terminator was fine.
+2. "DXF has a duplicate handle `2`" — my line-pair scanner read a handle *value*
+   (`5`) as a group code and the next group code (`2`) as its value, inventing a
+   duplicate. The lane's test parses code/value pairs and asserts handles run 1..N
+   with no gaps; it was right.
+3. "wall-clock date present" — a regex that matched something else entirely; the
+   date row was already `-`.
+
+I also twice read `$?` from `head`/`tail` in a pipeline instead of from the command
+under test, which made a failing `export.all` look like a clean `EXIT=0`. And
+`timeout` **does not exist on macOS** — it exited 127 — so the "prove the suite
+exits" instruction I gave a lane was impossible to satisfy with the command I
+supplied.
+
+The rule that would have prevented all of this: **a check that matters is a test
+with an exact assertion, not a shell one-liner someone eyeballs.** Prefer
+`assert.equal` over a regex you read. When a check fails, first suspect the check.
+Use `--test-force-exit` rather than `timeout` to prove a suite terminates.
+
+### Measured after integration
+
+| | |
+|---|---|
+| tests | 102, exit 0, no leaked listeners |
+| document set | 13 artefacts in one `export.all` call |
+| determinism | JSON, IFC, DXF, glTF, OBJ, STL and SVG all byte-identical on re-run; sheets carry the document date, not today |
+| demo flat | 1 704 triangles, 10 draw calls, 96 384 bytes |
+| IFC | 508 entities, 0 dangling references, 101 distinct 22-character GlobalIds, 8 `IfcWallStandardCase` for 8 walls, balanced parens |
+| DXF | `$HANDSEED` 368 above a max in-use handle of 367; handles 1..N gapless |
