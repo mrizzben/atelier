@@ -1,0 +1,3 @@
+[submodule "skills/atelier-sketchup"]
+	path = skills/atelier-sketchup
+	url = https://github.com/mrizzben/atelier-sketchup.git
